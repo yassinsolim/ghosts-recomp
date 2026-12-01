@@ -90,7 +90,7 @@ say it would, the game-code line after it).
            bot is stopped after BOT_SECONDS and a failure is one warning.
 
 Where things are: RELEASE_WORK (or --work) is the folder holding the mirrors'
-clones (public-hist, mw2-public, cod4-public, aw-public and those of the games
+clones (public-hist, mw2-public, cod4-public, aw-public, bo3-public and those of the games
 unreleased.json names; made when missing), the Android SDK
 (toolchain/android-sdk) and out/release, where the drafts' files and the
 reports go. Needs git, git-filter-repo and gh, logged in.
@@ -129,6 +129,7 @@ GAMES = {
     "mw2": ("mw2-public", "README-MW2.md", "android-release-mw2.yml", "com.mw2.recomp", ("mw2", "mw2mp")),
     "cod4": ("cod4-public", "README-COD4.md", "android-release-cod4.yml", "com.cod4.recomp", ("cod4", "cod4mp")),
     "aw": ("aw-public", "README-AW.md", "android-release-aw.yml", "com.aw.recomp", ("aw", "awmp", "awmp17")),
+    "bo3": ("bo3-public", "README-BO3.md", "android-release-bo3.yml", "com.bo3.recomp", ("bo3", "bo3zm")),
 }
 # What `--games` means when it is not given: the games that are released. A game that is not has its mirror
 # named in tools/release/unreleased.json (below) and is released only when named.
@@ -147,8 +148,10 @@ DROPPED_FILES = [
     "docs/images/readme/multiplayer-menu.jpg", "docs/images/readme/split-screen.jpg",
 ]
 DROPPED_GLOBS = ["ppc_aw*", "ppc_bo3*"]
-# Two earlier launcher icons, wherever they were in the tree.
-DROPPED_BLOBS = ["1f2bbd4247228de79269766ed3f5850630b3955d", "acdce15999039b8a20bb8008717f0a126ea1d5d0"]
+# Two earlier launcher icons, wherever they were in the tree, and docs/relay.md of 49b20754 (it named games that
+# are not released; the next commit has the line without them).
+DROPPED_BLOBS = ["1f2bbd4247228de79269766ed3f5850630b3955d", "acdce15999039b8a20bb8008717f0a126ea1d5d0",
+                 "e615db7e2aa97e0c3e5f21e0bd650a669c33bcee"]
 # The public copy of this private commit has one more newline at its message's end.
 MESSAGE_WITH_NEWLINE = "be9b1af"
 GAME_PATH = re.compile(r"(?i)\.(xex|xexp|ff|ffm|iwd|iwi|bik|iso|god|pak|apk|aab|so|pe)$|^(aw|bo3|cod4|mw2|mw3|ppc[^/]*)/")
@@ -173,7 +176,7 @@ DEVICE_CHECKS = ("campaign", "multiplayer", "visual", "turnip", "fps")
 # The Discord bot's command on this PC (yassinsolim/projects-bot, its docs/discord-bot.md); PROJECTS_BOT moves it.
 BOTCTL = Path(os.environ.get("PROJECTS_BOT", Path.home() / "projects-bot")) / "botctl.cmd"
 BOT_SECONDS = 300  # for one game's cases
-DISCORD_NAMES = {"mw3": "MW3", "mw2": "MW2", "cod4": "CoD4", "aw": "AW"}
+DISCORD_NAMES = {"mw3": "MW3", "mw2": "MW2", "cod4": "CoD4", "aw": "AW", "bo3": "BO3"}
 # The game folders and generated code of the games unreleased.json names, which no mirror has, its own included.
 TITLE_DATA = ([], [])
 # The mirrors whose history is one commit for each sync (a mirror's "squashed" in unreleased.json): their game's
@@ -444,8 +447,8 @@ def filter_private(clone, private, repository=REPOSITORY, include=()):
         callback += f'\n{here}commit.message = release.public_message(commit.message, {hidden["mention"]!r})'
         games = f"frozenset({hidden['include']!r}), frozenset({hidden['known']!r})"
         marked = ["--blob-callback", f"{here}blob.data = release.public_text(blob.data, {games})"]
-    run("git", "filter-repo", "--force", "--refs", "refilter", "--invert-paths", *paths,
-        "--commit-callback", callback, *marked, cwd=clone)
+    run("git", "filter-repo", "--force", "--refs", "refilter", "--invert-paths", *paths, "--commit-callback", callback,
+        *marked, cwd=clone)
     return hidden
 
 
@@ -478,7 +481,8 @@ def unreleased_problems(clone, hidden, since=None):
                 data = batch.stdout.read(int(size))
                 batch.stdout.read(1)
                 path = names[name.decode()]
-                if kind != b"blob" or path in published or b"\0" in data[:8000]:
+                # A dropped blob is stripped after the filter (strip_blobs), so no mirror ever has it.
+                if kind != b"blob" or path in published or b"\0" in data[:8000] or name.decode() in DROPPED_BLOBS:
                     continue
                 found = mention.search(data)
                 if found:
