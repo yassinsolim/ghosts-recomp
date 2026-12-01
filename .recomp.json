@@ -1,0 +1,39 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Call of Duty: Ghosts",
+  "system": "Xbox 360",
+  "type": "recomp",
+  "original": {
+    "region": "USA/Europe",
+    "revision": "the 2013 game disc and install disc, no title update",
+    "serial": "415608FC"
+  },
+  "project": "Ghosts Recompiled",
+  "status": "in-progress",
+  "targets": [
+    "Android"
+  ],
+  "toolchain": "XenonRecomp",
+  "approach": "Static recompilation of the Xbox 360 executables with XenonRecomp, built on the player's own device from their own two discs, with a small runtime standing in for the console (Vulkan graphics, audio, controllers)",
+  "maintainers": [
+    {
+      "name": "yassinsolim",
+      "link": "https://github.com/yassinsolim"
+    }
+  ],
+  "links": [
+    {
+      "label": "Discord",
+      "url": "https://yassin.app/discord"
+    },
+    {
+      "label": "Releases",
+      "url": "https://github.com/yassinsolim/ghosts-recomp/releases"
+    }
+  ],
+  "help": [
+    "Squads rounds with enemies survived by normal play",
+    "Testing on devices other than a Snapdragon with an Adreno GPU"
+  ],
+  "notes": "A first release and little played: the campaign, multiplayer with bots, Extinction and Squads start and play on the AYN Thor and Retroid Pocket Flip 2 (118 to 119 and 60 FPS); read the README's Known limits. Needs your own two discs (game disc and install disc). Unofficial fan project, no game data in the repository."
+}

@@ -5,10 +5,10 @@ Infinity Ward's game of 2013 on the IW6 engine, its Xbox 360 build (title
 been seen to work. A statement is **verified** (run, with what was seen),
 **derived** (read out of the discs or the executables, not run) or **open**.
 
-Not released yet: the game is named in `tools/release/unreleased.json` with
-a mirror of its own (`yassinsolim/ghosts-recomp`, [README-GHOSTS.md](../README-GHOSTS.md)),
-so the release tool takes its files, lines and words out of every other
-mirror. Nothing from the discs is in the repository: `ghosts/`,
+Released on 1 December 2026 (v0.1.0): `tools/release/release.py` names it
+in `GAMES`, its mirror is `yassinsolim/ghosts-recomp`
+([README-GHOSTS.md](../README-GHOSTS.md)), and that mirror is squashed (one
+commit for each sync: this game's bring-up history is not public). Nothing from the discs is in the repository: `ghosts/`,
 `ppc_ghosts/`, `ppc_ghosts_mp/` and the switch tables are git-ignored and
 refused by `tools/check_no_game_files.py`. The evidence named below (pictures
 and logs) is kept by the project, outside the repository.

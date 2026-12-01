@@ -10,6 +10,9 @@
 // and the profile is read (MW2_TRACE_CBUF shows the order). The profile's
 // progress is left as it is.
 //
+// Black Ops' Kino der Toten from the launcher (MW2_CONTENT_LEVEL, as the launcher
+// names a map pack's level for Modern Warfare 3): a level of the campaign's
+// executable, started by `devmap zombie_theater` at this title's cue (kCue below).
 #include <ppc_recomp_shared.h>
 #include "title.h"
 #include "console.h"

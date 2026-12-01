@@ -84,6 +84,9 @@ WAW = dict(xex="waw/tu0/default.xex", image="waw/tu0/default.pe", ppc="ppc_waw",
 WAWMP = dict(xex="waw/tu0/default_mp.xex", image="waw/tu0/default_mp.pe", ppc="ppc_waw_mp",
              toml="config/WAWMP.toml", tables="config/wawmp_switch_tables.toml", build="build-wawmp",
              syms="config/wawmp_symbols.txt")
+# Call of Duty: Black Ops' campaign with its Zombies (default.xex) and its
+# multiplayer (default_mp.xex), Treyarch's engine, the disc's executables
+# (docs/BO1-BRINGUP.md).
 BO1 = dict(xex="bo1/tu0/default.xex", image="bo1/tu0/default.pe", ppc="ppc_bo1",
            toml="config/BO1.toml", tables="config/bo1_switch_tables.toml", build="build-bo1",
            syms="config/bo1_symbols.txt")
