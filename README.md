@@ -37,7 +37,8 @@ Other games: [Modern Warfare 3](https://github.com/yassinsolim/mw3-recomp)
 |AYN Thor (120 Hz)|Snapdragon 8 Gen 2, Adreno 740|**yes**|118 to 119|
 |Retroid Pocket Flip 2 (60 Hz)|Snapdragon 865, Adreno 650|**yes**|60|
 |Any other Snapdragon|Adreno 6xx, 7xx, 8xx|no|none measured|
-|Mali, Xclipse, PowerVR|not measured with this game yet; Mali-G52, G72, G76 and older not supported|no|none measured|
+|Skyth K56 (60 Hz)|Unisoc T620, Mali-G57 MC1|**yes, slow**|60 at the title, 22 in Ghost Stories, 25 in Extinction; black patches in Ghost Stories|
+|Other Mali, Xclipse, PowerVR|not measured with this game; Mali-G52, G72, G76 and older not supported|no|none measured|
 
 Per mode: [Supported devices and what to expect](#supported-devices-and-what-to-expect).
 
@@ -124,9 +125,10 @@ and attach that file.
 - **An Android 10 or newer device with a Snapdragon 865 or better**, 8 GB of
   RAM recommended, and 17.5 GB free for the two images (or a memory card).
   Tested: AYN Thor (Snapdragon 8 Gen 2) and Retroid Pocket Flip 2
-  (Snapdragon 865). Mali has not been measured with this game yet, not even
-  on the project's own Mali phone (a Skyth K56, Mali-G57 MC1); Mali-G52,
-  G72, G76 and older are not supported.
+  (Snapdragon 865). On the project's own Mali phone (a Skyth K56, Mali-G57
+  MC1) it sets up and builds, but plays at only about 22 to 25 FPS and
+  draws black patches in Ghost Stories (Known issues); Mali-G52, G72, G76
+  and older are not supported.
 - **Languages.** The app follows the phone's language (fourteen languages);
   the game was run in English only.
 
@@ -143,6 +145,11 @@ of the run. Squads is from 30 November.
 | Multiplayer: Team Deathmatch on Prison Break, 3 bots a side | 59.9 over 181 s (55.7) | 118.0 over 181 s (96.5) |
 | Extinction: Point of Contact, the drill planted at the first hive | 60.0 over 121 s (57.3) | 117.7 over 120 s (77.3) |
 | Squads: Safeguard on Prison Break | 60.0 over 60 s (59.0) | not measured |
+
+The Skyth K56 (Mali-G57 MC1, 60 Hz), with the same preset and the release
+app, set up and built the game itself: title screen 60 FPS, Ghost Stories
+22.3 over 147 s (17.2), Extinction 25.4 over 174 s (17.3), black patches
+in Ghost Stories. Squads was not run on it.
 
 ## What works
 
@@ -172,11 +179,12 @@ This is a first release. What is **not** right, or has not been shown:
   Points; a match as one of them was not played.
 - **No level was played from start to finish.** Only the first level's
   opening was played; most of the eighteen were never opened.
-- **The app's own build of the game on the device was not run for this
-  game.** Every test above installed game code built on a PC from the same
-  discs (`setup\setup.cmd -Game ghosts`). The build screen is the other
-  ports', which build on both phones; if it fails here, **Share log** and
-  build on a PC meanwhile.
+- **The app's own build of the game on the device was run on one phone
+  only, the K56 (Mali, below).** Every test on the Thor and Flip 2 above
+  installed game code built on a PC from the same discs (`setup\setup.cmd
+  -Game ghosts`). On the K56 the app built it from both discs by itself and
+  the game ran from that build. If the build fails for you, **Share log**
+  and build on a PC meanwhile.
 - **Extinction beyond the first hive was not played**, and only alone.
 - **Sound was never judged by ear**: the mixer runs and drops nothing, and
   that is all that was measured.
@@ -184,8 +192,28 @@ This is a first release. What is **not** right, or has not been shown:
 - **No title update, no map packs.** The app takes the discs' content only.
 - **Online play was not tried on a phone against another player.**
 - **No performance reports** from this game yet, opt-in or otherwise.
-- **Only two devices have run it.** Anything that is not a Snapdragon with
-  an Adreno GPU may not start at all.
+- **Mali: it runs, but slowly, and the picture is wrong in places.** On the
+  one Mali phone tested, a Skyth K56 (Unisoc T620, Mali-G57 MC1, 60 Hz,
+  Android 14, the phone's own driver, whose self-test passed), the
+  release-signed v0.1.0 app took both discs with one tap and built the game
+  in 27 min 33 s, longer than the app's "3 to 15 minutes" (395 files, eight
+  compilers, 2.7 GB of memory free at the least; the build tools were
+  installed by adb, the app's own download of them was not tried). The
+  Automatic preset drew the scene at 70% of the screen and the game was
+  held to 30 FPS, which the phone did not reach. The title screen ran at
+  60 FPS. Ghost Stories ran at 22.3 FPS over 147 s of play (the slowest two
+  seconds 17.2, the slowest hundredth of frames 9.4; the graphics chip
+  42 ms a frame) and Extinction, Point of Contact, at 25.4 FPS over 174 s
+  (17.3 and 11.4; 37 ms a frame). Every run was held back by the graphics
+  chip, not the processor. **In Ghost Stories large black polygon-shaped
+  patches cover parts of the foliage and the ground** in the frames the
+  game wrote out; the Extinction run showed rock, sky and fire drawn right,
+  with 23 single-frame patches in the fight flagged by the automatic check
+  (the largest 13% of the frame). The cause of neither was found. Squads,
+  multiplayer with bots, the other presets and a longer session were not
+  tried on it.
+- **Only three devices have run it.** Anything that is not a Snapdragon
+  with an Adreno GPU, or the one Mali above, may not start at all.
 - **Windows only (building from source): a second copy's window can stay
   frozen.** With other games' windows on the same desktop, NVIDIA's Vulkan
   driver at times does not return from creating the window's swapchain; the

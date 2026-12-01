@@ -61,6 +61,14 @@
 // 3's, and every entry was found in its own executables by laying the
 // function beside the one MW3's campaign block names (the sequence of
 // instructions' kinds compared over the whole function), then read.
+//
+// Call of Duty: World at War (CoD.exe and CoDMP.exe, Treyarch's branch of the
+// IW3 engine; ppc_waw/ and ppc_waw_mp/; docs/WAW-BRINGUP.md) stands before
+// Call of Duty 4's blocks, on the same terms: WAW_TITLE (and WAW_TITLE_MP)
+// beside MW3_TITLE. Its D3D9 is XDK 7645, half a year older than Modern
+// Warfare 2's: the device's fields are where MW2's are. Every entry was found
+// in its own executables, by what the function does or by laying it beside
+// MW2's disc function (ppc_tu0/).
 #if defined(AW_TITLE) && defined(AW_TITLE_MP) && defined(AW_TITLE_TU17)
 
 // The multiplayer as title update 17 makes it (version 0.0.17.x, built in
@@ -1064,6 +1072,554 @@
 #define T_AimAssist_TurnByStick 82107FC8   // (input, output)
 #define T_AIM_INPUT_PITCH_AXIS    12u
 #define T_AIM_INPUT_YAW_AXIS      24u
+
+#elif defined(WAW_TITLE) && defined(WAW_TITLE_MP)
+
+#define MW2_TITLE_NAME  "WaW multiplayer"
+#define T_ENTRY_POINT   0x8238F5B0u          // the XEX header's ENTRY_POINT
+// Its Xbox LIVE lobbies are Call of Duty 4's (kernel/xam.cpp): a Find Match
+// search asked again, and the skill the host reads before it makes the teams
+// ("Making balanced teams" for good without an answer; seen with two copies).
+#define T_IW3_LIVE 1
+
+// The campaign's entries below. Cbuf_AddText, Com_Printf and R_VideoSizes
+// are the campaign's functions instruction for instruction, each matched
+// once; Com_Error is again the function with the most callers (290) that
+// leaves by longjmp.
+#define T_Com_Error            8226E5A8
+#define T_Cbuf_AddText         8226C540
+#define T_Com_Printf           8226E120
+#define T_R_VideoSizes         823E7FC0
+// This executable's D3D9 is the link-time-optimised build (D3D9LTCG), as
+// MW2's is: the arena wait has the timer's start inlined, as MW2's
+// sub_820B9800, and the flip packet writer (sub_820DE988) reads 10900, the
+// present interval, 11852 (MW2: 11860), 10900, 10941.
+#define T_D3D_Present          820DEEF8   // the one caller of VdSwap
+#define T_D3D_ArenaWait        820D4EF0
+#define T_Bink_Open               82457DB0   // 4120 bytes, as MW2's
+#define T_Bink_DoFrame            824597A0   // 1432 bytes
+#define T_Bink_NextFrame          82459D38   // 476 bytes
+
+#define T_DEV_PresentInterval  13596u
+#define T_DEV_ProgressBlock    10896u
+
+// the kernel's data imports, found as the campaign's below
+#define T_DATA_TimeStampBundlePtr 0x820007D0u
+#define T_DATA_DebugMonitorPtr    0x82000940u
+#define T_DATA_ModuleHandlePtr    0x820007ACu
+
+// Not derived for this executable: the code that reads each checks for zero.
+#define T_DATA_DeviceTable        0u
+#define T_DATA_ClientStates       0u
+#define T_CLIENT_STRIDE           0u
+#define T_CLIENT_VALID            0u
+#define T_CLIENT_ORIGIN           0u
+#define T_CLIENT_ANGLES           0u
+
+// Bots (bots.cpp, MW2_BOTS), as Call of Duty 4's block has them and found by
+// reading this executable beside that one. IW's test clients are whole here
+// too: SV_AddTestClient is sub_82281F08, the one user of the format
+// `connect "\cg_predictItems\1...\name\Larry%d\xuid\%s\xnaddr\%s\natType\2
+// \protocol\%d"` (82040A30), which the script's addtestclient (sub_822395C8,
+// from the function table at 82476498) calls. It tokenises the line into the
+// server's argv, calls SV_DirectConnect with {type 0, IP 0, the port from a
+// counter at 82F4B9D0}, finds the client by that address, sets its
+// test-client flag (client+0xB561C), and calls SV_SendClientGameState and
+// SV_ClientEnterWorld with an empty usercmd of 0x2C bytes. SV_BotUserMove
+// (sub_82286D68, which reads the dvar sv_botsRandomInput at 84F33BD8) is the
+// stock think for one client and SV_BotUserMoves the loop over those of
+// address type 0, called first thing every server frame (sub_82287400).
+#define T_SV_BotUserMoves       82286F48
+#define T_SV_BotFrameBegin      822826E0   // what SV_BotUserMoves calls first
+// (the address by value in r3:r4), `connect "<userinfo>"` in the server's
+// argv ("Going from CS_FREE to CS_CONNECTED"). The userinfo's protocol must
+// be 92 (cmpwi at 82281634, and the literal SV_AddTestClient formats).
+#define T_SV_DirectConnect      822815B0
+#define T_SV_PROTOCOL             92u
+#define T_SV_SendClientGameState 82280080  // (client): state 3; EXE_NEEDSTATS without the flag
+#define T_SV_ClientThink        82280F38   // (client, usercmd*)
+#define T_SV_ClientEnterWorld   82280598   // (client, usercmd*): state 4 and ClientBegin
+#define T_SV_DropClient         8227FDE0   // (client, reason, tell); "Going to CS_ZOMBIE from %i for %s"
+// (client, text, clientOK): the one caller of ClientCommand (sub_82211180).
+#define T_SV_ExecuteClientCommand 82280C60
+// This executable has the two the later games have: (text) into the server's
+// argv, and the line taken off again.
+#define T_SV_Cmd_TokenizeString 8226CE38
+#define T_SV_Cmd_EndTokenizedString 8226CE58
+// Cmd_MenuResponse_f (sub_82211070, ClientCommand's "mr") reads a menu's name
+// with it: configstring 2180 + the index, 32 of them. It compares the server
+// id with the dvar sv_serverid, registered at 82283EA4 into 84F33BC8.
+#define T_SV_GetConfigstring    82283558   // (index, buffer, size)
+#define T_CS_MENUS                0x884u
+#define T_DATA_ServerIdDvar       0x84F33BC8u
+// What the script's sightTracePassed (sub_822332A8, the function table at
+// 82475EBC) reaches through sub_8221E168: (int* hit, start, end, pass0,
+// pass1, mask, 0, 0), with no bounds; 0x3FF is no entity, and the mask is
+// the script's when characters do not block (00801803).
+#define T_SV_SightTrace         8228D980
+#define T_SV_SIGHT_TRACE_NO_BOUNDS 1
+#define T_ENTITYNUM_NONE          0x3FFu
+// svs (82FF7C80, SV_AddTestClient's lis/addi): +0xB8004 time, +0xB8010 the
+// clients. The count is the dvar sv_maxclients (the pointer at 82FF7C08).
+#define T_DATA_Svs                0x82FF7C80u
+#define T_SVS_TIME                0xB8004u
+#define T_SVS_CLIENTS             0xB8010u
+#define T_DATA_MaxClientsDvar     0x82FF7C08u
+// A server client (0xB762C bytes): +0 state (0 free, 1 zombie, 2 connected,
+// 3 primed, 4 active), +8 the delta message, +0x10 the netchan (its outgoing
+// sequence first), +0x20 the address (type, IP, port at +8), +0x21324 the
+// gentity, +0x21328 the name, +0xB561C the test-client flag.
+#define T_SVCLIENT_SIZE           0xB762Cu
+#define T_SVCLIENT_ACTIVE         4u
+// The script's team setter (sub_82207230) refuses a client number above 24.
+#define T_SV_MAX_CLIENTS          24
+#define T_SVCLIENT_DELTA_MESSAGE  0x8u
+#define T_SVCLIENT_NETCHAN        0x10u
+#define T_SVCLIENT_ADDRESS        0x20u
+#define T_SVCLIENT_GENTITY        0x21324u
+#define T_SVCLIENT_TEST_CLIENT    0xB561Cu
+// The first slot SV_DirectConnect offers a player who is not in the party and
+// not invited (82281BE0; a dvar pointer, the integer at +12).
+#define T_DATA_FirstPublicSlotDvar 0x82FF7C04u
+#define T_DVAR_CURRENT            12u
+// A gentity (0x330 bytes, the array at 82B9C230): +0x184 the gclient, +0x1D4
+// health (the script's entity field table, 820349F0). A gclient (0x3C6C
+// bytes): the player state first, then what the script's client fields read
+// (the table at 82025B90, six words an entry, and its setters): +0x39AC the
+// session state (0 playing), +0x39BC the killcam's archive time, +0x39C0
+// score, +0x39C4 deaths, +0x39C8 kills, +0x3A80 the team, +0x3AB8 the name.
+// The player state: +0x20 the origin (the script's setorigin, sub_8220A140),
+// +0x7C the delta angles and +0x124 the view angles (SetClientViewAngle,
+// sub_82207C38), +0x104 the weapon SV_BotUserMove copies into its usercmd;
+// the view height follows the view angles as in Call of Duty 4.
+#define T_GENTITY_CLIENT          0x184u
+#define T_GENTITY_HEALTH          0x1D4u
+#define T_GCLIENT_SESSION_STATE   0x39ACu
+#define T_GCLIENT_ARCHIVE_TIME    0x39BCu
+#define T_GCLIENT_TEAM            0x3A80u
+#define T_GCLIENT_NAME            0x3AB8u
+#define T_PS_ORIGIN               0x20u
+#define T_PS_DELTA_ANGLES         0x7Cu
+#define T_PS_VIEW_ANGLES          0x124u
+#define T_PS_VIEW_HEIGHT          0x134u
+#define T_PS_WEAPON               0x104u
+// What the script's giveMaxAmmo (sub_82209DA8, from the player method table
+// at 82026628) does, as Call of Duty 4's: the player state's ammunition is a
+// word for each ammunition type from +0x178, the type the word at +0x3F4 of
+// the weapon's definition (the table at 824B6338); the weapon's model is a
+// byte for each weapon from +0x11E4.
+#define T_BG_AmmoMax            82144900   // (player state, weapon, 0)
+#define T_G_AddAmmo             822185E0   // (gentity, weapon, model, rounds, fill the clip)
+#define T_DATA_WeaponDefs         0x824B6338u
+#define T_WEAPONDEF_AMMO_TYPE     0x3F4u
+#define T_PS_AMMO                 0x178u
+#define T_PS_WEAPON_MODELS        0x11E4u
+// The usercmd SV_BotUserMove fills (0x2C bytes): +0 the server time, +4 the
+// buttons (it presses 1 and 0x28), +8 the angles as 16-bit values in a word
+// each, +0x14 the weapon as a byte, +0x16 forward and +0x17 right as signed
+// bytes.
+#define T_USERCMD_SIZE            0x2Cu
+#define T_USERCMD_BUTTONS         0x4u
+#define T_USERCMD_ANGLES          0x8u
+#define T_USERCMD_WEAPON          0x14u
+#define T_USERCMD_WEAPON_SHIFT    24u
+#define T_USERCMD_MOVE            0x16u
+
+// Unlocks (iw3_unlock_all.cpp, MW2_UNLOCK_ALL), as Call of Duty 4's
+// multiplayer has them: the one caller of the three operators, the stat read
+// of `stat` (inlined in that caller here) and `statRangeAnyBitsSet`
+// (sub_822900F8), and the users of "dvarint( %s ) = %i" and its two
+// neighbours.
+#define T_UI_RunOperator          82291A28   // 9912 bytes
+#define T_UI_StatRead             822E5278   // (controller, index) -> value
+#define T_UI_StatWrite            822E53D8   // (controller, index, value)
+#define T_Stats_Init              822E6428   // (controller)
+#define T_CG_ServerCommand        8218BA00
+#define T_UI_OpDvarInt            8228F800   // (operand, result)
+#define T_UI_OpDvarBool           8228F718
+
+// The class slots a prestige opens (Custom 6 to 10). The menus' statements
+// are run by sub_822941B8 (controller, statement {count, entries}, result),
+// an entry {0, operator} or {1, type, value}. The match's script asks too:
+// maps/mp/gametypes/_class.gsc's `self getstat( 2326 )`, the method the
+// table at 0x82487F08 names "getstat", which reads the client's stat through
+// sub_8227F8A8(client, index). The script's position is the first word of
+// the frame the VM's state points at (+12), right behind the call: the
+// method's two bytes, the call's opcode, `self` (0x0F) and before that the
+// number as the script wrote it, opcode 0x06 and sixteen bits.
+#define T_UI_RunStatement         822941B8   // (controller, statement, result)
+#define T_Scr_GetStat             8223A470   // (the player's entity reference)
+#define T_SV_GetClientStat        8227F8A8   // (client, index) -> value
+#define T_DATA_ScrVmFrame         0x85BB3FA4u
+#define T_SCR_OP_UnsignedShort    0x06u
+
+#elif defined(WAW_TITLE)
+
+#define MW2_TITLE_NAME  "WaW campaign"
+#define T_ENTRY_POINT   0x82384158u          // the XEX header's ENTRY_POINT
+// Cooperative and Nazi Zombies are this executable's, with Xbox LIVE and
+// System Link menus of their own: it has a network link when an online
+// service started (kernel/net.cpp), and its lobbies are the multiplayer's.
+#define T_COOP_ONLINE 1
+#define T_IW3_LIVE 1
+
+// the engine
+// The function with the most callers (341) that leaves by longjmp; (code,
+// format, ...) as Call of Duty 4's: r5 to r10 are the variadic arguments it
+// stores first.
+#define T_Com_Error            8223AB88
+// (localClientNum, text), with the "p<digit> " client prefix parse (the byte
+// compares against 112, 80, 48 and 32); found from the start-up function
+// (sub_8223CC68) that queues "exec default.cfg" through it.
+#define T_Cbuf_AddText         82238978
+// (channel, format, ...): MW2's sub_82280900 instruction for instruction
+// (tools/port_hooks.py: one match, 124 bytes).
+#define T_Com_Printf           8223A6B8
+// The one caller of XGetVideoMode, MW2's sub_8238E5D0 with the wide-screen
+// test moved: the hi-def flag at +1, a 1024x600 scene at +8 and a 1280x720
+// frame at +16 of the structure in r3 (render_size.cpp).
+#define T_R_VideoSizes         823F9088
+
+// the D3D9 library (XDK 7645), not the link-time-optimised build in this
+// executable. The one caller of VdSwap.
+#define T_D3D_Present          8235E6D8
+// (device, position, sequence): the first load is [device+10896] and the
+// compares are MW2's sub_820B9800's; the timer it starts and stops around
+// the wait is a call here (sub_82362FE0, sub_82363010).
+#define T_D3D_ArenaWait        82354460
+// (query): D3DQuery::GetData (sub_823644D0) with D3DGETDATA_FLUSH and four
+// bytes, again and again with a Sleep(0) between until it stops answering
+// "not yet". The back end waits here for a view's occlusion count in the
+// middle of a frame; found in a two-player split screen of Nazi Zombies,
+// which stood here for good as the level began (a single view never came).
+#define T_D3D_QueryWait        82405778
+// The job system (waw_job_wait.cpp). A worker thread (sub_8242CEA0) calls
+// T_Job_WorkerLap for ever: it clears the workers' event (sub_822410A8,
+// NtClearEvent) and takes what the 27 queues hold (sub_8242C870) until a
+// pass over them finds nothing, and never waits. T_Job_Add (queue, entry)
+// is the one function that puts an entry in a queue: it counts it in at the
+// queue's +16, which is what a lap reads. The queues are 128 bytes each.
+#define T_Job_WorkerLap        8242CBD8
+#define T_Job_Add              8242CF40
+#define T_JOB_QUEUES           0x84E72880u
+#define T_JOB_QUEUE_COUNT      27u
+#define T_JOB_QUEUE_BYTES      128u
+#define T_JOB_QUEUE_READY      16u
+// Bink 1, linked in (the BINK section): MW2's three functions, each matched
+// once with MW2's size (tools/port_hooks.py).
+#define T_Bink_Open               824719B0   // 4120 bytes
+#define T_Bink_DoFrame            824733A0   // 1432 bytes
+#define T_Bink_NextFrame          82473938   // 476 bytes
+// The device structure, from the flip packet writer (sub_8235E1E8, MW2's
+// sub_820C2E60), which reads 10900, the present interval, 11852 (MW2:
+// 11860), 10900, 10941.
+#define T_DEV_PresentInterval  13596u   // D3DRS_PRESENTINTERVAL, where MW2 has it
+#define T_DEV_ProgressBlock    10896u   // the arena progress block, where MW2 has it
+// SaveMemory's commit, (save handle), as Advanced Warfare's: a handle whose
+// state (+0x100A0) is 4, waiting, becomes the committed one (5) and
+// EXE_CHECKPOINT_REACHED is printed; it answers 1, or 0 for any other state.
+// Reached from the script's CommitSave (sub_821DE090 through sub_821CBC18)
+// and from a request with flag 2 (sub_82213280, which falls into it).
+// `savegame_lastcommit` (sub_822472B0, registered in sub_822472F8) writes the
+// committed save: sub_82213168, then sub_82212438 the package and the file
+// (checkpoint_save.cpp).
+#define T_SaveMemory_Commit    82213020
+// What finishes a queued save request, (request, save handle): flag 2 of the
+// request's word at +392 commits it and flag 4 writes it to the device
+// (sub_821CBA60). The script's SaveGame and SaveGameNoCommit give 2 and 1; a
+// level's start gives 6 ("Start Level Save", sub_822BFCB8), the one write
+// the title makes itself outside Save and Quit.
+#define T_G_FinishSaveRequest  821CE648
+#define T_SAVE_REQUEST_FLAGS   392u
+#define T_SAVE_REQUEST_WRITE   4u
+// Nazi Zombies commits a save too as a match begins
+// ("autosave\nazi_zombie_prototype-zombie_start", AUTOSAVE_LEVELSTART).
+// Written as it was committed, it took the place of the campaign's
+// checkpoint, the one file on the device, which Resume Game loads; unhooked,
+// a match wrote nothing. A request whose name begins so stays in memory.
+#define T_SAVE_NAME_KEPT_IN_MEMORY "autosave\\nazi_zombie"
+
+// the kernel's data imports: the image's own import records, found by their
+// (library, ordinal) words 0x000100AD, 0x00010059 and 0x00010193, each present once
+#define T_DATA_TimeStampBundlePtr 0x820007D8u   // the KeTimeStampBundle import record
+#define T_DATA_DebugMonitorPtr    0x82000948u   // the KeDebugMonitorData import record
+#define T_DATA_ModuleHandlePtr    0x820007B4u   // the XexExecutableModuleHandle import record
+
+// Not derived for this title: the code that reads each of these checks for zero.
+#define T_DATA_DeviceTable        0u
+#define T_DATA_ClientStates       0u
+#define T_CLIENT_STRIDE           0u
+#define T_CLIENT_VALID            0u
+#define T_CLIENT_ORIGIN           0u
+#define T_CLIENT_ANGLES           0u
+
+// Unlocks (iw3_unlock_all.cpp, MW2_UNLOCK_ALL): the menus' operators as the
+// multiplayer's block has them, found the same way; the co-op lobbies read
+// the stats. T_Dvar_GetIntByName is what the menus' own code asks
+// "mis_01" and "mis_01_unlock" through (nine places: an entry is locked while
+// the first is under the second), and T_DATA_MissionUnlockName is the second
+// name's one copy in the image, which those nine pass.
+#define T_UI_RunOperator          8224D848   // 8916 bytes
+#define T_UI_StatRead             822A41F0   // (controller, index) -> value
+#define T_UI_StatWrite            822A4350   // (controller, index, value)
+#define T_Stats_Init              822A52D8   // (controller)
+#define T_CG_ServerCommand        82124AE0
+#define T_UI_OpDvarInt            8224BA30   // (operand, result)
+#define T_UI_OpDvarBool           8224B948
+#define T_Dvar_GetIntByName       82275618   // (name) -> value
+#define T_DATA_MissionUnlockName  0x82032CD8u
+
+#elif defined(BO1_TITLE) && defined(BO1_TITLE_MP)
+
+#define MW2_TITLE_NAME  "BO1 multiplayer"
+#define T_ENTRY_POINT   0x82536390u          // the XEX header's ENTRY_POINT
+// Signed in to Live it logs on to the publisher's lobby before its
+// Xbox LIVE menu, and fetches one archive there, named by mode and language,
+// with the playlists in it (its menu says the server is not available
+// without either): online/demonware.cpp answers both, and makes the archive
+// of the two files below, which the title looks for in it.
+#define T_DW_LOBBY 1
+#define T_DW_WAD 1
+#define T_DW_WAD_PLAYLISTS "playlists_mp.info"
+#define T_DW_WAD_CONTRACTS "contracts.info"
+// Its Find Match search passes eight numbers (0x800B, 0x800A, the playlist
+// as 6, 0xC, 0x10000014 and three more properties) where the title has set
+// two of them by the time it lists a lobby, 0xC and 0x10000014: Live's
+// query compared what its servers were told to, and here a listing without
+// a number that is asked for is refused, so two copies in one playlist
+// never found each other. Only those two are compared, and a listing
+// carries both (kernel/xam.cpp); the playlist is not among them, so a
+// search finds a lobby of any playlist and plays what its host chose.
+#define T_SEARCH_COMPARES 0x0000000Cu, 0x10000014u
+// Before it joins a lobby it found it probes the host and reads what the
+// host offers its probes (XNetQosListen; 824ED548 parses it, and without it
+// takes the lobby for unreachable and hosts one of its own): the probe goes
+// to the host itself (kernel/net.cpp).
+#define T_QOS_DATA 1
+
+// the engine
+// The function with the most callers (394) that leaves by longjmp; (code,
+// format, ...): r5 to r10 are the variadic arguments it stores first.
+#define T_Com_Error            8234B680
+// (localClientNum, text): Modern Warfare 3's and Advanced Warfare's, matched
+// once with their size (tools/port_hooks.py, 276 bytes).
+#define T_Cbuf_AddText         823481C0
+
+// the D3D9 library (XDK 11626, the link-time-optimised build). The one caller
+// of VdSwap.
+#define T_D3D_Present          82145CC8
+// MW2's sub_820B9800, matched once with its size (180 bytes).
+#define T_D3D_ArenaWait        82135BA8
+// The device structure, from the flip packet writer (sub_82145790), which
+// reads 10900, the present interval, 12028, 10900 and 10941.
+#define T_DEV_PresentInterval  13808u
+#define T_DEV_ProgressBlock    10896u
+// The streamed images' moves, done by the GPU with a memory export
+// (image_move.cpp): the one function with the export's 0x4B021A01
+// (`lis r9,19202; ori r20,r9,6657`), which draws every move of a queue
+// (sub_82615CD0 calls it); the queue is its r27.
+#define T_Image_FlushMoveQueue 826342C0
+#define T_DATA_ImageMoveQueue  0x8453CFA8u
+
+// the kernel's data imports: the image's own import records, found by their
+// (library, ordinal) words 0x000100AD, 0x00010059 and 0x00010193, each present once
+#define T_DATA_TimeStampBundlePtr 0x820007D4u   // the KeTimeStampBundle import record
+#define T_DATA_DebugMonitorPtr    0x820009A0u   // the KeDebugMonitorData import record
+#define T_DATA_ModuleHandlePtr    0x820007B8u   // the XexExecutableModuleHandle import record
+
+// Unlocks (bo1_unlock_all.cpp, MW2_UNLOCK_ALL). The title has four dvars
+// that make everything usable, each a bool with the cheat flag (0x80), off:
+// sub_82196008 registers allItemsUnlocked ("Allows all items to be purchased
+// in the Black Market" is the next one's text) and allItemsPurchased, and
+// sub_82175F18 allEmblemsUnlocked and allEmblemsPurchased ("Allows all
+// emblem icons and layers to be purchased"); the pointers they return are
+// kept at the addresses below. The item checks read them beside systemlink
+// (82966750), the dvar at 829829EC and ui_items_no_cost (83634A44), any of
+// which answers the same: sub_8218F608 "is everything unlocked",
+// sub_8218EE00 "is everything bought", sub_8218E4D0 (rank, prestige, item)
+// and sub_8218E590 (controller, item). A dvar's type is at +0x10 (0 a bool)
+// and its value, latched value and reset value at +0x18, +0x28 and +0x38
+// (sub_823E1D20 reads the first).
+#define T_Unlock_RegisterItemDvars       82196008
+#define T_Unlock_RegisterEmblemDvars     82175F18
+#define T_DATA_AllItemsUnlockedDvar      0x82819060u
+#define T_DATA_AllItemsPurchasedDvar     0x82819054u
+#define T_DATA_AllEmblemsUnlockedDvar    0x827E0DC4u
+#define T_DATA_AllEmblemsPurchasedDvar   0x827E2E48u
+#define T_DVAR_TYPE                      0x10u
+#define T_DVAR_TYPE_BOOL                 0u
+#define T_DVAR_VALUE                     0x18u
+#define T_DVAR_LATCHED                   0x28u
+#define T_DVAR_RESET                     0x38u
+
+// ---- field of view (field_of_view.cpp) ----
+// As the campaign's below, found the same way: cg_fov's pointer is at
+// 82911970, cg_fovScale's at 829116B0 (sub_821D9E70 stores both); cg is
+// [8290E4B8] + client * 0x6AE00, the aim assist's states are at 827CF260.
+#define T_CG_ViewFov           821AD760
+#define T_CG_SetViewFov        821ADB00
+#define T_DATA_CgArray            0x8290E4B8u
+#define T_CG_STRIDE               0x6AE00u
+#define T_CG_ZOOM_SENSITIVITY     0x5CF2Cu
+#define T_AimAssist_FovScale   82166400
+#define T_DATA_AimStates          0x827CF260u
+#define T_AIM_STATE_STRIDE        3760u
+#define T_AIM_STATE_ACTIVE        76u
+#define T_AIM_TURN_RATE_SCALE     172u
+
+// Not derived for this title: the code that reads each of these checks for zero.
+#define T_DATA_DeviceTable        0u
+#define T_DATA_ClientStates       0u
+#define T_CLIENT_STRIDE           0u
+#define T_CLIENT_VALID            0u
+#define T_CLIENT_ORIGIN           0u
+#define T_CLIENT_ANGLES           0u
+
+#elif defined(BO1_TITLE)
+
+#define MW2_TITLE_NAME  "BO1 campaign"
+#define T_ENTRY_POINT   0x824DBDB8u          // the XEX header's ENTRY_POINT
+// Zombies is this executable's, with an Xbox LIVE menu of its own, and it
+// has a network link when an online service started (kernel/net.cpp). It
+// goes online as the multiplayer does (above): the lobby logon, then one
+// archive of its own, of which it reads the playlists below and a message
+// of the day, and has no contracts.
+#define T_COOP_ONLINE 1
+#define T_DW_LOBBY 1
+#define T_DW_WAD 1
+#define T_DW_WAD_PLAYLISTS "playlists_sp.info"
+// Its Find Match search passes seven numbers of which it has set one by the
+// time it lists a lobby, 0x10000014 (1138 here, 1038 in the multiplayer, so
+// neither finds the other's lobbies), and it probes a host as the
+// multiplayer does (above).
+#define T_SEARCH_COMPARES 0x10000014u
+#define T_QOS_DATA 1
+
+// the engine
+// The function with the most callers (373) that leaves by longjmp; (code,
+// format, ...): r5 to r10 are the variadic arguments it stores first.
+#define T_Com_Error            82332180
+// (localClientNum, text): Modern Warfare 3's and Advanced Warfare's, matched
+// once with their size (tools/port_hooks.py, 276 bytes).
+#define T_Cbuf_AddText         8232EA30
+
+// the D3D9 library (XDK 11626), not the link-time-optimised build in this
+// executable. The one caller of VdSwap.
+#define T_D3D_Present          824B4F60
+// (device, position, sequence): Black Ops III's, matched once with its size
+// (152 bytes); the first load is [device+10896].
+#define T_D3D_ArenaWait        824A5938
+// The device structure, from the flip packet writer (sub_824B4B30), which
+// reads 10900, the present interval, 12028, 10900 and 10941.
+#define T_DEV_PresentInterval  13808u
+#define T_DEV_ProgressBlock    10896u
+// The streamed images' moves, done by the GPU with a memory export
+// (image_move.cpp): the one function with the export's 0x4B021A01
+// (`lis r9,19202; ori r20,r9,6657`), which draws every move of a queue
+// (sub_825B1518 calls it); the queue is its r27.
+#define T_Image_FlushMoveQueue 825D0700
+#define T_DATA_ImageMoveQueue  0x83FCEF08u
+
+// the kernel's data imports: the image's own import records, found by their
+// (library, ordinal) words 0x000100AD, 0x00010059 and 0x00010193, each present once
+#define T_DATA_TimeStampBundlePtr 0x820007C4u   // the KeTimeStampBundle import record
+#define T_DATA_DebugMonitorPtr    0x8200099Cu   // the KeDebugMonitorData import record
+#define T_DATA_ModuleHandlePtr    0x820007A8u   // the XexExecutableModuleHandle import record
+
+// The first run's safe-area screen (first_run_safe_area.cpp): Script_Open
+// (sub_8236F1F8, in the table at 82050928) opens by name with sub_8236DF18,
+// which finds the menu (sub_82360D50: the context's menus at +564, as many
+// as +1588 says, a menu's name its first word) and opens it. The screen's
+// arrows step safeAreaTweakable_* by 0.005 within 0.85 to 1 (the dvars'
+// domain), and its A opens the graphic content screen (or, for loc_language
+// 13, the Russian warning).
+#define T_Menus_Open            8236DDA0   // (local client, context, menu)
+#define T_MENUS_OPEN_CONTEXT    r4
+#define T_MENUS_OPEN_MENU       r5
+#define T_UI_MENUS              564u
+#define T_UI_MENU_COUNT         1588u
+#define T_MENU_NAME             0u
+#define T_SAFE_AREA_MENU        "first_time_safe_area_adjust"
+#define T_SAFE_AREA_NEXT        "first_time_mature_content_disable_warning"
+// That language is the dvar loc_language, which sub_82358EE8 registers
+// (Dvar_RegisterInt, sub_823A26B8) and keeps at 83281E7C; an int dvar's
+// value is at +0x18 (+0x10 its type, 5). In Russian the screen is left.
+#define T_DATA_SafeAreaLanguageDvar 0x83281E7Cu
+#define T_DVAR_INT_VALUE        0x18u
+#define T_SAFE_AREA_LANGUAGE_KEPT 13u
+#define T_SAFE_AREA_WHOLE_SCREEN "set safeAreaTweakable_horizontal 1;set safeAreaTweakable_vertical 1;setupviewport"
+
+// Unlocks (bo1_unlock_all.cpp, MW2_UNLOCK_ALL). The menus list a mission
+// while mis_01 reaches it (an int, 0 to 50, which sub_8234C538 registers),
+// "Five" while zombiefive_discovered is set and Dead Ops Arcade while
+// zombietron_discovered is (bools that sub_82332E20 registers); the menu
+// terminal's `3ARC UNLOCK` (sub_82180FA8) sets them to 30, 1 and 1 and has
+// the profile written. Seen with the three set from the console: fifteen
+// missions and the two maps listed.
+//   T_Dvar_FindByHash (hash): the dvar of a name's hash (sub_82375AC8:
+//     5381, times 33 plus each lower-case character), which every by-name
+//     accessor calls; a dvar's hash is at +8, its type at +0x10 (0 a bool,
+//     5 an int) and its value at +0x18.
+//   T_Dvar_SetVariant (dvar, value in r4 and r5, source): what every typed
+//     and by-name setter ends in (sixteen callers).
+//   T_GamerProfile_UpdateDvarsFromProfile and _UpdateProfileFromDvars: the
+//     users of the strings of those names; the second reads the dvars by
+//     name (sub_823C06A0) and is what `updategamerprofile` runs.
+//   T_Scr_GetDvar, _GetDvarInt, _GetDvarFloat: the server script's
+//     builtins of those names (the table at 82639D98).
+#define T_Dvar_FindByHash                     823937F8
+#define T_Dvar_SetVariant                     82393448
+#define T_GamerProfile_UpdateDvarsFromProfile 823C12F8
+#define T_GamerProfile_UpdateProfileFromDvars 823C1808
+#define T_Scr_GetDvar                         822A05D0
+#define T_Scr_GetDvarInt                      822A0788
+#define T_Scr_GetDvarFloat                    822A07E0
+#define T_DVAR_TYPE                           0x10u
+#define T_DVAR_TYPE_BOOL                      0u
+#define T_DVAR_TYPE_INT                       5u
+#define T_DVAR_VALUE                          0x18u
+
+// ---- field of view (field_of_view.cpp) ----
+// Found from the settings' pointers, which sub_82410938 stores: cg_fov's at
+// 836E1748, cg_fovScale's at 836E154C, cg_fovMin's at 836523C4. cg_fov is
+// the scripts' (the campaign's cinematics walk it) and the disc's build has
+// no menu entry that writes cg_fov_default.
+//   T_CG_ViewFov     (local client): cg_fov, or the weapon's while aiming,
+//                    a turret's or a vehicle's; times cg_fovScale, never
+//                    under cg_fovMin. The one reader of cg_fovScale.
+//   T_CG_SetViewFov  (local client, angle): the one caller of T_CG_ViewFov,
+//                    which it asks when the angle is not above 0. It keeps
+//                    the view's two tangents and, at cg + 0xA9584,
+//                    tan(angle / 2) / tan(cg_fov / 2), the input's
+//                    sensitivity scale; cg is [836E01E8] + client * 0xCE520.
+//   T_AimAssist_FovScale (local client, origin, angles, tan(half the
+//                    width), tan(half the height)): the aim assist's update
+//                    of a client's targets, which begins by keeping
+//                    tan(half the height) * 2.0929 (one over tan(32.5
+//                    degrees) * 0.75) at state + 172, the pad's turn rate
+//                    scale, when the state's byte at + 76 says it is in use.
+//                    The states are at 8275C260, 3760 bytes a client.
+// The level of detail takes tan(half the height) * 2.1187 from the view as
+// drawn (sub_8258B030), so a wider view changes meshes nearer, as a sight's
+// zoom changes them farther: there is no cull zoom to hook.
+#define T_CG_ViewFov           82170B38
+#define T_CG_SetViewFov        82170F78
+#define T_DATA_CgArray            0x836E01E8u
+#define T_CG_STRIDE               0xCE520u
+#define T_CG_ZOOM_SENSITIVITY     0xA9584u
+#define T_AimAssist_FovScale   82137608
+#define T_DATA_AimStates          0x8275C260u
+#define T_AIM_STATE_STRIDE        3760u
+#define T_AIM_STATE_ACTIVE        76u
+#define T_AIM_TURN_RATE_SCALE     172u
+
+// Not derived for this title: the code that reads each of these checks for zero.
+#define T_DATA_DeviceTable        0u
+#define T_DATA_ClientStates       0u
+#define T_CLIENT_STRIDE           0u
+#define T_CLIENT_VALID            0u
+#define T_CLIENT_ORIGIN           0u
+#define T_CLIENT_ANGLES           0u
 
 #elif defined(COD4_TITLE) && defined(COD4_TITLE_MP)
 
@@ -2947,6 +3503,14 @@
 #define T_TITLE_ID             0x41560914u
 #define T_NET_TAG              "AW1"
 #define T_NET_NAME             "awrecomp"
+#elif defined(WAW_TITLE)
+#define T_TITLE_ID             0x4156081Cu
+#define T_NET_TAG              "WAW"
+#define T_NET_NAME             "wawrecomp"
+#elif defined(BO1_TITLE)
+#define T_TITLE_ID             0x41560855u
+#define T_NET_TAG              "BO1"
+#define T_NET_NAME             "bo1recomp"
 #elif defined(COD4_TITLE)
 #define T_TITLE_ID             0x415607E6u
 #define T_NET_TAG              "CD4"
@@ -3015,6 +3579,17 @@
 #define T_YIELD_SLEEP_US       100
 #else
 #define T_YIELD_SLEEP_US       0
+#endif
+
+// How long a job worker with nothing to take keeps going round its queues
+// before it waits for an entry to be added, in microseconds; 0 never waits,
+// as on the console, where each worker has a hardware thread to itself
+// (waw_job_wait.cpp; MW2_JOB_IDLE_WAIT_US says otherwise). On a phone only,
+// where the title's threads outnumber the fast cores.
+#if defined(T_Job_WorkerLap) && defined(__ANDROID__)
+#define T_JOB_IDLE_WAIT_US     100
+#else
+#define T_JOB_IDLE_WAIT_US     0
 #endif
 
 // The macros that turn a table entry into the symbols the recompiled code uses.

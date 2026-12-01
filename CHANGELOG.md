@@ -65,6 +65,8 @@ All notable changes to the Modern Warfare 2 Android native recompilation project
   driver still ends**, 15 seconds after the shutdown began (`main.cpp`);
   `MW2_WINDOW_AT=<x>,<y>` places the window, and the stall report names the
   swapchain's step.
+- **Black Ops' app finds its updates**: the update check looked for an asset
+  named after Modern Warfare 2 and never offered one (`MainActivity.kt`).
 - **MediaTek Mali phones no longer crash once the picture reaches the
   screen (SIGBUS on "vulkan present wait").** Advanced Warfare multiplayer
   on a Mali-G615 r44p1 (C0099/C0102), Modern Warfare 3 on a Mali-G52 with
@@ -353,7 +355,7 @@ All notable changes to the Modern Warfare 2 Android native recompilation project
   only while the pad points neither up nor down, hat, stick or keys
   (`MenuPushTest`).
 - **A game played from its .iso file no longer loses the file and restarts
-  itself without end.** On the owner's AYN Thor, a test build kept
+  itself without end.** On the owner's AYN Thor, World at War 0.1.1-test kept
   opening and closing. Its runs had no `MW2_DISC_IMAGE` and no `disc image:`
   line, so D:\ was the game folder of two executables. Each run ended
   "Could not find zone 'D:\code_post_gfx.ff'", started itself again to show
@@ -469,7 +471,7 @@ All notable changes to the Modern Warfare 2 Android native recompilation project
   either way; `translate-shader --finite-position`, and the `vertex` variant of
   `tools/malioc_shaders.py`, give a Mali's module). Every other GPU gets the
   modules it had, word for word: every captured vertex shader of Modern
-  Warfare 2, Call of Duty 4, Advanced Warfare and Black Ops III
+  Warfare 2, Call of Duty 4, Advanced Warfare, Black Ops III and World at War
   translates to the same SPIR-V as before with the option off
   (`vertex-position` test for the option itself). Nobody here has a
   Mali-G610: what was checked is the module and PC runs with the option forced
@@ -555,6 +557,14 @@ All notable changes to the Modern Warfare 2 Android native recompilation project
   the copy (`Source::CutOff`, `ReadVolume::CutOff`); a title that is refused
   one and then ends on an error this way gets the same line in the log and
   its run ends, instead of starting again (`runtime/kernel/dirty_disc.h`).
+- **Black Ops: dead soldiers lie down instead of standing in their bind
+  pose.** The title asks whether a pose has a ragdoll with a signed
+  "handle > 0", and the handle is the ragdoll body's address, in memory
+  from `NtAllocateVirtualMemory`: below 0x80000000 on the console, in the
+  general heap above it here, so the ragdoll never posed the skeleton.
+  Black Ops' virtual memory is now at 0x40000000, as the console's is; the
+  other titles keep their heap
+  ([docs/BO1-BRINGUP.md](docs/BO1-BRINGUP.md)).
 - **Rumble on the phone's vibrator follows the shot and holds through
   sustained fire (C0031).** The title sets the motors every frame. The app
   started a new 160 ms vibration for every change (24 for one M4 shot in
@@ -697,6 +707,23 @@ All notable changes to the Modern Warfare 2 Android native recompilation project
   built before the change presented 31 to 33 frames a second in its menus
   behind another window, and 60 once the same request was made for that
   process from outside (two runs each way).
+- **World at War's multiplayer lost the match it hosted with no network**
+  (`EXE_LOSTCONNECTION`): its link reads as up, as Call of Duty 4's does
+  (`runtime/kernel/net.cpp`).
+- **Black Ops: the screen no longer goes black at a hit (private).** The
+  title halves a picture by resolving a surface drawn with one sample a
+  pixel as a multisampled one (4x at half the pitch): the graded scene, for
+  the blur a first hit lays over the screen, and every frame the surface
+  its glow starts from. A surface here is an image per sample count, so the
+  resolve found none and was skipped ("resolve of a surface never drawn
+  into", 6,720 times in the owner's Thor log), and the blur was of a
+  texture nothing had written: Kino der Toten went black for about a second
+  at the first hit and faded back as the blur did, with or without
+  pipelines compiling. Such a resolve is now a half-size copy of the
+  surface that is there (`runtime/gpu/vulkan/renderer_resolve.cpp`). On
+  Windows and on the AYN Thor: the hit is the red blur and the room stays
+  visible (the Thor's Kino run skipped one resolve where the owner's log
+  has 6,720) ([docs/BO1-BRINGUP.md](docs/BO1-BRINGUP.md)).
 - **Setup and the installer accept the same Modern Warfare 3 disc.** The app's
   check of a disc took both packagings of the campaign executable
   (`d90bc8d9…`, executable version 22, the bring-up's, and `e94de720…`, the

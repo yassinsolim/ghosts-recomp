@@ -165,7 +165,7 @@ class MainActivity : AppCompatActivity() {
             discVersion = when {
                 // The disc's executables as the player's title update 5 makes them (TitleUpdate.required).
                 Title.isBo3 -> "TITLE UPDATE 5"
-                Title.isMw3 || Title.isCod4 || Title.isAw -> "DISC VERSION"
+                Title.isMw3 || Title.isCod4 || Title.isAw || Title.isWaw || Title.isBo1 -> "DISC VERSION"
                 isTu6() -> "TITLE UPDATE 6"
                 else -> "DISC VERSION 1.0.557"
             }
@@ -229,6 +229,16 @@ class MainActivity : AppCompatActivity() {
             // player picks one here.
             if (Title.isGhosts) {
                 if (Title.MULTIPLAYER.installed(prefs.gameDirectory)) pickMode()
+                return@setOnClickListener
+            }
+            // World at War's is a level of its campaign's executable, which
+            // the menus list once the campaign is finished; Black Ops' three
+            // are levels of its campaign's executable too, and the player
+            // picks one (runtime/waw_zombies.cpp).
+            if (Title.isWaw || Title.isBo1) {
+                if (Title.CAMPAIGN.installed(prefs.gameDirectory)) {
+                    if (Title.isBo1) pickZombies() else startGame(Title.CAMPAIGN, level = "nazi_zombie_prototype")
+                }
                 return@setOnClickListener
             }
             if (Title.MULTIPLAYER.installed(prefs.gameDirectory)) startGame(Title.MULTIPLAYER, TitleUpdate.zombiesLaunchData)
@@ -726,7 +736,7 @@ class MainActivity : AppCompatActivity() {
         dlcButton.text = TitleUpdate.missingPacks.size.let { missing ->
             if (missing == 0) getString(R.string.entry_dlc) else getString(R.string.entry_dlc_missing, missing)
         }
-        zombiesButton.visibility = if (installed && (TitleUpdate.inUse || (Title.isGhosts && Title.MULTIPLAYER.installed(gameDirectory)))) android.view.View.VISIBLE else android.view.View.GONE
+        zombiesButton.visibility = if (installed && (TitleUpdate.inUse || (Title.isGhosts && Title.MULTIPLAYER.installed(gameDirectory)) || ((Title.isWaw || Title.isBo1) && Title.CAMPAIGN.installed(gameDirectory)))) android.view.View.VISIBLE else android.view.View.GONE
         // Modern Warfare 3's Special Ops levels of the packs, which the
         // disc's menus have no entries for (docs/dlc.md).
         val packLevels = installed && Title.CAMPAIGN.carried && Title.CAMPAIGN.installed(gameDirectory) && Dlc.levels(this).isNotEmpty()
@@ -974,6 +984,16 @@ class MainActivity : AppCompatActivity() {
         val directory = prefs.driverDirectory
         if (directory.isEmpty()) return getString(R.string.driver_system)
         return File(directory).name
+    }
+
+    /** Black Ops' Zombies entry: the disc's three, each a level of the campaign's executable; a console lists the last two once unlocked. */
+    private fun pickZombies() {
+        val levels = listOf("Kino der Toten" to "zombie_theater", "\"Five\"" to "zombie_pentagon", "Dead Ops Arcade" to "zombietron")
+        AlertDialog.Builder(this)
+            .setTitle(R.string.entry_zombies)
+            .setItems(levels.map { it.first }.toTypedArray()) { _, which -> startGame(Title.CAMPAIGN, level = levels[which].second) }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     /**
@@ -1246,6 +1266,8 @@ class MainActivity : AppCompatActivity() {
                         Title.isCod4 -> "cod4-recomp"
                         Title.isGhosts -> "ghosts-recomp"
                         Title.isAw -> "aw-recomp"
+                        Title.isWaw -> "waw-recomp"
+                        Title.isBo1 -> "bo1-recomp"
                         Title.both -> "mw2-recomp"
                         isMp() -> "multiplayer"
                         else -> "campaign"

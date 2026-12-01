@@ -56,7 +56,11 @@ object Dlc {
      * Whether this game's app takes its player's packs: where it does not,
      * neither the setup nor the main screen asks for them (Setup.afterBuild).
      */
-    val offered: Boolean = !Title.isGhosts
+    // Black Ops' port plays the disc alone (docs/BO1-BRINGUP.md), and so does
+    // Ghosts' (docs/GHOSTS-BRINGUP.md), and World at War's until its map packs
+    // and title update are proven (docs/WAW-BRINGUP.md): its packs need the
+    // update, which it does not run.
+    val offered: Boolean = !Title.isBo1 && !Title.isWaw && !Title.isGhosts
 
     /** The dlc folder: beside the game folder, wherever that is. */
     fun folder(context: Context): File {

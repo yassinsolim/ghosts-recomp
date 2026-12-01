@@ -32,7 +32,7 @@
 #include <cstring>
 #include <strings.h>
 
-#ifdef T_MatchRules_BotDefaults
+#if defined(T_MatchRules_BotDefaults) || defined(GHOSTS_TITLE_MP)
 
 namespace
 {
