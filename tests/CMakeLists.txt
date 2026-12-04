@@ -49,6 +49,20 @@ add_executable(durable-test
 target_include_directories(durable-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME durable COMMAND durable-test)
 
+# ---- achievements ----------------------------------------------------------
+# The SPA's reader on an XDBF made in the test and on damaged ones, the XEX
+# resource the SPA is found by, the unlock file (once only, on disk before the
+# title hears, read back, its backup read when it was lost), names.toml's text
+# and the popup's queue and fade (runtime/achievements.h).
+add_executable(achievements-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/achievements_test.cpp"
+    "${MW2_RUNTIME}/xdbf.cpp"
+    "${MW2_RUNTIME}/achievement_store.cpp"
+    "${MW2_RUNTIME}/toast.cpp"
+    "${MW2_RUNTIME}/kernel/durable.cpp")
+target_include_directories(achievements-test PRIVATE "${MW2_RUNTIME}")
+add_test(NAME achievements COMMAND achievements-test)
+
 # ---- the log's repeat counting ---------------------------------------------
 # The rule that keeps a run readable when it logs one thing a thousand times
 # (runtime/log.h): a line is written as it doubles with the count beside it, two
@@ -58,6 +72,16 @@ add_executable(log-test
     "${CMAKE_CURRENT_SOURCE_DIR}/log_repeat_test.cpp")
 target_include_directories(log-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME log COMMAND log-test)
+
+# ---- the names the player's content packages are listed under ---------------
+# Two packs whose file names begin alike for more than the 41 characters the
+# title's record keeps are two names and not one (runtime/kernel/
+# content_names.h): the second was dropped from the list, so the title never
+# mounted it (C0240: Black Ops III's Compatibility Pack 1).
+add_executable(content-names-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/content_names_test.cpp")
+target_include_directories(content-names-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+add_test(NAME content-names COMMAND content-names-test)
 
 # ---- the software block-compressed decoder ---------------------------------
 # What a GPU without native BC support samples (bc_decoder.cpp), checked against
@@ -142,6 +166,64 @@ elseif(Vulkan_INCLUDE_DIR)
 endif()
 add_test(NAME host-read COMMAND host-read-test)
 
+# ---- what a draw that binds a pipeline sets again ---------------------------
+# The dynamic state the renderer does not send twice, and what of it a draw
+# that binds another pipeline sends again (runtime/gpu/vulkan/bind_state.h): on
+# a Mali the tests, the stencil, culling and the depth bias, which the K56's
+# driver did not keep across a bind (Black Ops III's world failed its stencil
+# test); elsewhere the commands as before.
+add_executable(bind-state-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/bind_state_test.cpp")
+target_include_directories(bind-state-test PRIVATE "${MW2_RUNTIME}/gpu/vulkan")
+add_test(NAME bind-state COMMAND bind-state-test)
+
+# ---- how much of a frame may wait for a pipeline unskipped --------------------
+# The share of a frame's draws a Mali skips for pipelines still compiling
+# before the next waits for its own (runtime/gpu/vulkan/miss_budget.h); none
+# elsewhere, where every such draw is skipped as it was.
+add_executable(miss-budget-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/miss_budget_test.cpp")
+target_include_directories(miss-budget-test PRIVATE "${MW2_RUNTIME}/gpu/vulkan")
+add_test(NAME miss-budget COMMAND miss-budget-test)
+
+# ---- whether a Mali builds a first visit's pipelines side by side -------------
+# On for an Arm GPU under driver r41 (where it was measured) with two compile
+# threads or more; off for every other chip and release unless asked, and where
+# MW2_PARALLEL_PIPELINES=0 (runtime/gpu/vulkan/parallel_pipelines.h).
+add_executable(parallel-pipelines-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/parallel_pipelines_test.cpp")
+target_include_directories(parallel-pipelines-test PRIVATE "${MW2_RUNTIME}/gpu/vulkan")
+add_test(NAME parallel-pipelines COMMAND parallel-pipelines-test)
+
+# ---- what a ring batch that has run for seconds is ----------------------------
+# The hang monitor's rule (runtime/gpu/batch_watch.h): a batch that took its
+# seconds standing still for a level's pipelines is not a hang, whatever stage
+# the consumer has reached when it is looked at; four seconds of anything else
+# is one.
+add_executable(batch-watch-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/batch_watch_test.cpp")
+target_include_directories(batch-watch-test PRIVATE "${MW2_RUNTIME}/gpu")
+add_test(NAME batch-watch COMMAND batch-watch-test)
+
+# ---- how far the pipeline warm-up has got -----------------------------------
+# The shaders counter (runtime/gpu/vulkan/warmup_progress.h): done is never more
+# than the total, and reaches it however each pipeline came out (Discord C0137,
+# aw-recomp#4: "712 / 703 (101%)" and a counter that stopped at 99%).
+find_package(Threads REQUIRED)
+add_executable(warmup-progress-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/warmup_progress_test.cpp")
+target_include_directories(warmup-progress-test PRIVATE "${MW2_RUNTIME}/gpu/vulkan")
+target_link_libraries(warmup-progress-test PRIVATE Threads::Threads)
+add_test(NAME warmup-progress COMMAND warmup-progress-test)
+
+# ---- how much the sound sink holds beyond what the device takes at once ------
+# The mixer's lateness and the device's silences (runtime/audio_cushion.h): a
+# story movie's sound over a level loading, on two fast cores (aw-recomp#22).
+add_executable(audio-cushion-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/audio_cushion_test.cpp")
+target_include_directories(audio-cushion-test PRIVATE "${MW2_RUNTIME}")
+add_test(NAME audio-cushion COMMAND audio-cushion-test)
+
 # ---- what the driver self-test asks of a driver -----------------------------
 # Its pixel shaders (runtime/gpu/vulkan/selftest.cpp): each the texture
 # indexing of one form the renderer's own take, nothing more.
@@ -199,6 +281,18 @@ add_executable(relaxed-pixels-test
 target_include_directories(relaxed-pixels-test PRIVATE "${MW2_RUNTIME}/gpu/vulkan")
 add_test(NAME relaxed-pixels COMMAND relaxed-pixels-test)
 
+# ---- what the gradients instruction answers with ------------------------------
+# getGradients names two components of its source and answers each one's
+# change across the screen and then down it, (d/dx a, d/dy a, d/dx b, d/dy b):
+# all sixteen pairs, read out of the emitted module. It was translated as x
+# and y of the register with the two middle answers changed about.
+add_executable(gradients-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/gradients_test.cpp"
+    "${MW2_RUNTIME}/gpu/vulkan/shader_translator.cpp"
+    "${MW2_RUNTIME}/gpu/vulkan/spirv.cpp")
+target_include_directories(gradients-test PRIVATE "${MW2_RUNTIME}/gpu/vulkan")
+add_test(NAME gradients COMMAND gradients-test)
+
 # ---- the sequencer's own loops are structured loops ---------------------------
 # Through the dispatcher a Mali's compiler took 87 to 114 s over Call of Duty
 # 4's water (three loop_start ... loop_end), and every pipeline waited behind it.
@@ -231,6 +325,32 @@ add_executable(predicated-setp-test
     "${MW2_RUNTIME}/gpu/vulkan/spirv.cpp")
 target_include_directories(predicated-setp-test PRIVATE "${MW2_RUNTIME}/gpu/vulkan")
 add_test(NAME predicated-setp COMMAND predicated-setp-test)
+
+# ---- a kill or push with no destination; a depth clamped where asked --------
+# A vector kill discards and a predicate push sets the predicate though the
+# instruction names no register (World at War's sea ends in such a kill:
+# unbuilt, the pixels it discards were written black). A vertex program built
+# `unclipped` clamps its depth into the clip volume, for the rectangles a
+# title draws in window coordinates with clipping off (D3D's Clear).
+add_executable(unwritten-acts-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/unwritten_acts_test.cpp"
+    "${MW2_RUNTIME}/gpu/vulkan/shader_translator.cpp"
+    "${MW2_RUNTIME}/gpu/vulkan/spirv.cpp")
+target_include_directories(unwritten-acts-test PRIVATE "${MW2_RUNTIME}/gpu/vulkan")
+add_test(NAME unwritten-acts COMMAND unwritten-acts-test)
+
+# ---- a pixel program's own depth ---------------------------------------------
+# A pixel program that exports its depth (export 61) writes gl_FragDepth with
+# it: Advanced Warfare's `dof_depthhack` was refused ("depth export 61 is not
+# translated yet", Discord C0267 and C0009) and its draws skipped. A program
+# of its shape is translated in every form and its module run on a pixel's
+# numbers.
+add_executable(depth-export-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/depth_export_test.cpp"
+    "${MW2_RUNTIME}/gpu/vulkan/shader_translator.cpp"
+    "${MW2_RUNTIME}/gpu/vulkan/spirv.cpp")
+target_include_directories(depth-export-test PRIVATE "${MW2_RUNTIME}/gpu/vulkan")
+add_test(NAME depth-export COMMAND depth-export-test)
 
 # ---- what a device sustains ------------------------------------------------
 # The rule that holds a run to the frame rate its device keeps and gives it
@@ -361,6 +481,60 @@ add_executable(copy-lock-test
 target_include_directories(copy-lock-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME copy-lock COMMAND copy-lock-test)
 
+# ---- a network that does not answer never holds the title ---------------------
+# The relay server's start runs beside the title (runtime/online/service.cpp): a
+# phone with a Wi-Fi that carried nothing sat 40 to 57 seconds in the one name
+# lookup of the start, with a black screen, because the lookup was made on the
+# thread that starts the game. Three checks, each with the resolver, the tries
+# or the relay under the test's hand:
+#   online-lookup: the lookup (lookup.h): answers at once and late, fails,
+#     blocks; one in flight whatever the askers; gone in a moment with the
+#     resolver out.
+#   online-start: the retrying start (background_start.h): not delayed whether
+#     the try blocks, fails, works late or works at once; waits that double and
+#     are never a loop; the owner returns at once with a try blocked.
+#   online-server: the transport (server.cpp) against a relay of the test's on
+#     the loopback: welcomed, a name that answers late, fails or does not come
+#     back, a relay that refuses or says nothing, Cancel.
+find_package(Threads REQUIRED)
+add_executable(online-lookup-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/online_lookup_test.cpp")
+target_include_directories(online-lookup-test PRIVATE "${MW2_RUNTIME}")
+target_link_libraries(online-lookup-test PRIVATE Threads::Threads)
+if(WIN32)
+    target_link_libraries(online-lookup-test PRIVATE ws2_32)
+endif()
+add_test(NAME online-lookup COMMAND online-lookup-test)
+set_tests_properties(online-lookup PROPERTIES TIMEOUT 60)
+add_executable(online-start-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/online_start_test.cpp")
+target_include_directories(online-start-test PRIVATE "${MW2_RUNTIME}")
+target_link_libraries(online-start-test PRIVATE Threads::Threads)
+add_test(NAME online-start COMMAND online-start-test)
+set_tests_properties(online-start PROPERTIES TIMEOUT 60)
+add_executable(online-server-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/online_server_test.cpp"
+    "${MW2_RUNTIME}/online/server.cpp")
+target_include_directories(online-server-test PRIVATE "${MW2_RUNTIME}" "${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_CURRENT_SOURCE_DIR}/stubs")
+target_link_libraries(online-server-test PRIVATE Threads::Threads)
+if(WIN32)
+    target_link_libraries(online-server-test PRIVATE ws2_32)
+endif()
+add_test(NAME online-server COMMAND online-server-test)
+set_tests_properties(online-server PROPERTIES TIMEOUT 60)
+add_test(NAME online-server-exit COMMAND online-server-test exit)
+set_tests_properties(online-server-exit PROPERTIES TIMEOUT 60)
+
+# ---- whose a slot is, in a match with bots ----------------------------------
+# The test the title's own kick is overruled by (runtime/bot_slot.h, bots.cpp):
+# Call of Duty 4's script kicks a client with no stats in an online game, which
+# a bot has none of. A bot this copy added is left alone, and nobody else is: a
+# remote player, the host's own client and a slot no bot of ours holds never are.
+add_executable(bot-slot-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/bot_slot_test.cpp")
+target_include_directories(bot-slot-test PRIVATE "${MW2_RUNTIME}")
+add_test(NAME bot-slot COMMAND bot-slot-test)
+
 # ---- a game left in the background ------------------------------------------
 # The gate the frame loop and the mixer stop at while the app is not in front
 # (runtime/pause_gate.h): Modern Warfare 3's multiplayer went on at 240% of
@@ -374,6 +548,19 @@ target_link_libraries(pause-gate-test PRIVATE Threads::Threads)
 add_test(NAME pause-gate COMMAND pause-gate-test)
 set_tests_properties(pause-gate PROPERTIES TIMEOUT 60)
 
+# ---- a flip the title waits for is not held back -----------------------------
+# While away, the blank timer stops only once the title's last swap has had the
+# blanks that flip it (runtime/gpu/blank_hold.h): Black Ops III's render thread
+# spun at a whole core in the background polling for a flip that never came.
+# A render thread that polls so and the timer are both held, go on at the
+# resume, and are not held with other players heard.
+add_executable(blank-hold-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/blank_hold_test.cpp")
+target_include_directories(blank-hold-test PRIVATE "${MW2_RUNTIME}")
+target_link_libraries(blank-hold-test PRIVATE Threads::Threads)
+add_test(NAME blank-hold COMMAND blank-hold-test)
+set_tests_properties(blank-hold PROPERTIES TIMEOUT 60)
+
 # ---- a stall is not a pause --------------------------------------------------
 # The watchdog that dumps every thread when the title's frames stop
 # (runtime/stall_watch.h) leaves out the time the app's pause held the run, and
@@ -382,6 +569,30 @@ add_executable(stall-watch-test
     "${CMAKE_CURRENT_SOURCE_DIR}/stall_watch_test.cpp")
 target_include_directories(stall-watch-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME stall-watch COMMAND stall-watch-test)
+
+# ---- a title that has stopped is not a driver that draws nothing -------------
+# When the title's main thread last came round (runtime/title_pulse.h): quiet
+# from its start, from each time it asks for a controller after that, and not
+# while the app is behind another. FrameWatch.kt reads it to tell a minute of
+# black from a stopped title from a driver's.
+add_executable(title-pulse-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/title_pulse_test.cpp")
+target_include_directories(title-pulse-test PRIVATE "${MW2_RUNTIME}")
+add_test(NAME title-pulse COMMAND title-pulse-test)
+
+# Which event's reset is the job worker's hold on the console's hardware
+# thread 1, which is left out (runtime/processor_share.h).
+add_executable(processor-share-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/processor_share_test.cpp")
+target_include_directories(processor-share-test PRIVATE "${MW2_RUNTIME}")
+add_test(NAME processor-share COMMAND processor-share-test)
+
+# The level a stack dump is written at (runtime/stack_dump_level.h): a fault's
+# report and a hang's dump stay [E]; a stall's sample is [I].
+add_executable(stack-dump-level-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/stack_dump_level_test.cpp")
+target_include_directories(stack-dump-level-test PRIVATE "${MW2_RUNTIME}")
+add_test(NAME stack-dump-level COMMAND stack-dump-level-test)
 
 # ---- progress read as unlocked, saved as earned -----------------------------
 # The rule of a value the menus read where it lives (runtime/unlock_raised.h):
@@ -392,6 +603,16 @@ add_executable(unlock-raised-test
     "${CMAKE_CURRENT_SOURCE_DIR}/unlock_raised_test.cpp")
 target_include_directories(unlock-raised-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME unlock-raised COMMAND unlock-raised-test)
+
+# ---- the graphics driver's variables from a game folder's .env ---------------
+# settings::LoadDriverVariables (runtime/settings.cpp): the Android app's only
+# way to give Turnip an FD_DEV_FEATURES or a TU_DEBUG. FD_, TU_, IR3_ and MESA_
+# names only; the environment's own value wins; no MW2_ switch, no LD_PRELOAD.
+add_executable(driver-variables-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/driver_variables_test.cpp"
+    "${MW2_RUNTIME}/settings.cpp")
+target_include_directories(driver-variables-test PRIVATE "${MW2_RUNTIME}")
+add_test(NAME driver-variables COMMAND driver-variables-test)
 
 # ---- the field of view where the aim assist keeps the turn rate's scale ----
 # Black Ops' two executables (runtime/field_of_view.cpp with their entries of
@@ -421,23 +642,14 @@ if(WIN32)
     # The same rule the game is linked with: no C++ runtime beside the
     # executable. Without it a check that pulls in one more libstdc++ symbol
     # than the shell's PATH can supply -- a std::filesystem one, say -- fails at
-    # process start (0xc0000139) instead of failing on the code under test, and
-    # a check that never starts looks like a check that never ran.
-    target_link_options(durable-test PRIVATE -static)
-    target_link_options(log-test PRIVATE -static)
-    target_link_options(bc-test PRIVATE -static)
-    target_link_options(volume-test PRIVATE -static)
-    target_link_options(version-test PRIVATE -static)
-    target_link_options(picture-probe-test PRIVATE -static)
-    target_link_options(selftest-shaders-test PRIVATE -static)
-    target_link_options(pwl-gamma-test PRIVATE -static)
-    target_link_options(pwl-readback-shader-test PRIVATE -static)
-    target_link_options(adaptive-test PRIVATE -static)
-    target_link_options(demonware-test PRIVATE -static)
-    target_link_options(demonware-aw17-test PRIVATE -static)
-    target_link_options(pipeline-cache-test PRIVATE -static)
-    target_link_options(exit-guard-test PRIVATE -static)
-    target_link_options(copy-lock-test PRIVATE -static)
-    target_link_options(pause-gate-test PRIVATE -static)
-    target_link_options(unlock-raised-test PRIVATE -static)
+    # process start (0xc0000139, or 0xc0000135 for a missing libc++.dll) instead
+    # of failing on the code under test, and a check that never starts looks like
+    # a check that never ran. Every check in this file, so a new one needs no line.
+    get_property(checkTargets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(check ${checkTargets})
+        get_target_property(checkType ${check} TYPE)
+        if(checkType STREQUAL "EXECUTABLE")
+            target_link_options(${check} PRIVATE -static)
+        endif()
+    endforeach()
 endif()

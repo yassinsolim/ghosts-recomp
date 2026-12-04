@@ -3,7 +3,9 @@
 #include "bc_decoder.h"
 #include "../../env.h"
 #include "../../log.h"
+#include "../../platform.h"
 #include "../../report.h"
+#include "parallel_pipelines.h"
 #include "pipeline_cache_rules.h"
 
 #ifndef MW2_HAVE_VULKAN
@@ -13,6 +15,7 @@ bool vk::pipeline::Initialise(void*, void*, void*, uint32_t, void*) { return fal
 void vk::pipeline::Shutdown() {}
 void vk::pipeline::SaveCache() {}
 bool vk::pipeline::OneCreation() { return true; }
+bool vk::pipeline::ParallelBuild() { return false; }
 bool vk::pipeline::Ready() { return false; }
 const char* vk::pipeline::DeviceName() { return "none"; }
 std::string vk::pipeline::DriverName() { return {}; }
@@ -33,6 +36,7 @@ bool     vk::pipeline::HasExtendedDynamicState() { return false; }
 bool     vk::pipeline::LegacyMode() { return false; }
 bool     vk::pipeline::TextureCompressionBC() { return false; }
 bool     vk::pipeline::SubgroupPixelRecords() { return false; }
+uint32_t vk::pipeline::ImageCount() { return vk::bindings::kImageCount; }
 bool     vk::pipeline::UniformPixelConstants() { return false; }
 bool     vk::pipeline::HostOrderVertices() { return false; }
 bool     vk::pipeline::VertexTexels() { return false; }
@@ -87,6 +91,7 @@ void vk::pipeline::OnDeviceLost(void (*)(const char*)) {}
 #include <shared_mutex>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 #include <unordered_set>
 #ifdef MW2_ANDROID
@@ -127,6 +132,9 @@ namespace
         bool creationFeedback = false;
         // The driver is given one pipeline creation at a time (CreationLock).
         bool oneCreation = false;
+        // A Mali builds a first visit's pipelines side by side, with the
+        // look-ahead (parallel_pipelines.h).
+        bool parallelBuild = false;
         // A creation can be asked of a cache without being compiled
         // (pipelineCreationCacheControl): what lets the cache be several.
         bool cacheControl = false;
@@ -151,6 +159,7 @@ namespace
         bool legacyMode = false;
         bool textureCompressionBC = false;
         bool subgroupPixelRecords = false;
+        uint32_t imageCount = vk::bindings::kImageCount;
         bool uniformPixelConstants = false;
         bool vertexTexels = false;
         bool pixelTexels = false;
@@ -551,15 +560,30 @@ bool vk::pipeline::CreateDevice(void* physicalDevice, uint32_t family,
         properties2.pNext = &limits;
         vkGetPhysicalDeviceProperties2(physical, &properties2);
 
+        // The texture set's length: the most, unless the app's self-test
+        // drew its frame right only with a smaller set
+        // (MW2_DRIVER_FORM=smaller-set, which the launcher sets from that
+        // test; selftest.cpp). Arm's Mali drivers r32p0 to r34p0 sample
+        // zero out of an array of 65,536 images, all of them, and the
+        // game is black (docs/android.md, Mali).
+        const char* form = env::Text("MW2_DRIVER_FORM");
+        g.imageCount = form && std::strcmp(form, "smaller-set") == 0 ? bindings::kSmallerImageCount
+                                                                    : bindings::kImageCount;
+        if (g.imageCount != bindings::kImageCount)
+        {
+            LOGI("vulkan: a texture set of %u images, not %u: the driver's self-test drew no texture out of"
+                 " the larger (MW2_DRIVER_FORM=%s)", g.imageCount, bindings::kImageCount, form);
+            NoteFallback("a texture set of 32,768 images (the driver samples none out of 65,536)");
+        }
         // A layout with an update-after-bind set is held to these limits for
         // every descriptor in it, set 2's included. A stage's resources are
         // what it can reach other than samplers, which that limit leaves out:
         // set 1's images, set 2's two views of the arena, and for the pixel
         // stage the one colour target the renderer draws into. Set 1's pool,
         // samplers and all, counts against what all such pools may hold.
-        constexpr uint32_t kTextures = bindings::kImageCount + bindings::kSamplerCount;
+        const uint32_t kTextures = g.imageCount + bindings::kSamplerCount;
         constexpr uint32_t kArenaViews = 2;
-        constexpr uint32_t kStageResources = bindings::kImageCount + kArenaViews + 1;
+        const uint32_t kStageResources = g.imageCount + kArenaViews + 1;
         const char* missing =
             properties.apiVersion < VK_API_VERSION_1_1 ? "Vulkan 1.1"
             : !indexing.descriptorBindingSampledImageUpdateAfterBind ||
@@ -568,8 +592,8 @@ bool vk::pipeline::CreateDevice(void* physicalDevice, uint32_t family,
             : !supported.shaderSampledImageArrayDynamicIndexing ? "dynamically indexed textures"
             : !drawParameters.shaderDrawParameters ? "shader draw parameters"
             : !indexing.shaderSampledImageArrayNonUniformIndexing ? "non-uniformly indexed textures"
-            : limits.maxPerStageDescriptorUpdateAfterBindSampledImages < bindings::kImageCount ||
-              limits.maxDescriptorSetUpdateAfterBindSampledImages < bindings::kImageCount ||
+            : limits.maxPerStageDescriptorUpdateAfterBindSampledImages < g.imageCount ||
+              limits.maxDescriptorSetUpdateAfterBindSampledImages < g.imageCount ||
               limits.maxPerStageDescriptorUpdateAfterBindSamplers < bindings::kSamplerCount ||
               limits.maxDescriptorSetUpdateAfterBindSamplers < bindings::kSamplerCount ||
               limits.maxPerStageDescriptorUpdateAfterBindStorageBuffers < kArenaViews ||
@@ -657,8 +681,8 @@ bool vk::pipeline::CreateDevice(void* physicalDevice, uint32_t family,
         {
             constexpr uint32_t kTexelViews = 2;
             bool can = properties.limits.maxTexelBufferElements >= (512u << 20) / 16 &&
-                       limits.maxPerStageDescriptorUpdateAfterBindSampledImages >= bindings::kImageCount + kTexelViews &&
-                       limits.maxDescriptorSetUpdateAfterBindSampledImages >= bindings::kImageCount + kTexelViews &&
+                       limits.maxPerStageDescriptorUpdateAfterBindSampledImages >= g.imageCount + kTexelViews &&
+                       limits.maxDescriptorSetUpdateAfterBindSampledImages >= g.imageCount + kTexelViews &&
                        limits.maxPerStageUpdateAfterBindResources >= kStageResources + kTexelViews;
             for (VkFormat format : { VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_UINT })
             {
@@ -736,19 +760,41 @@ bool vk::pipeline::CreateDevice(void* physicalDevice, uint32_t family,
         g.fastLinking = linking.graphicsPipelineLibraryFastLinking;
     }
     else libraries.graphicsPipelineLibrary = VK_FALSE;
-#ifdef MW2_ANDROID
     // A phone's driver is given one creation at a time unless it is known to
-    // take several. No Mali release is: a Mali-G68 MC4's compiler hung with
-    // two under way (11bcf04, no driver version kept), and elsewhere a
-    // Mali-G52/G57 under r49p1 crashed in its compiler with two (wgpu, cinnabar
-    // PR 7, from one tombstone) -- a release newer than the r38 the reporting
-    // phones run, so a release number does not clear it either. Turnip takes
-    // them (CompileThreads in renderer_pipelines.cpp has the measurements),
-    // and a first visit to a level, hundreds of pipelines nobody has
-    // compiled, is over in a third of the time on three threads.
-    // MW2_ONE_PIPELINE_CREATION=1 or 0 says otherwise, either way.
-    g.oneCreation = env::Text("MW2_ONE_PIPELINE_CREATION") ? env::Flag("MW2_ONE_PIPELINE_CREATION") : !turnip;
+    // take several. Turnip takes them (CompileThreads in
+    // renderer_pipelines.cpp has the measurements), and a first visit to a
+    // level, hundreds of pipelines nobody has compiled, is over in a third of
+    // the time on three threads. A Mali's does not, unless it is the one
+    // parallel_pipelines.h names: a Mali-G68 MC4's compiler hung with two
+    // under way (11bcf04, no driver version kept), and a Mali-G52/G57 under
+    // r49p1 crashed in its compiler with two (wgpu, cinnabar PR 7, from one
+    // tombstone), so a release number does not clear it either -- the
+    // K56's r41p0 was measured with them, and there alone (r41) a Mali
+    // builds a first visit's pipelines side by side with the look-ahead
+    // (MW2_PARALLEL_PIPELINES=1 tries it on another, 0 turns it off).
+    // MW2_ONE_PIPELINE_CREATION=1 or 0 says otherwise, either way, and on
+    // any machine (one creation at a time on a PC is a phone's first visit
+    // tried there, with MW2_PIPELINE_DELAY_MS).
+    {
+        const uint32_t threads = parallel_pipelines::DefaultThreads(
+            platform::CoreCount(platform::ThreadAffinityRole::SpareCore), std::thread::hardware_concurrency());
+        // The same reading as the renderer's AsyncPipelines().
+        const bool async = env::Number("MW2_ASYNC_PIPELINES") != 0;
+        const parallel_pipelines::Plan plan = parallel_pipelines::Decide(
+            physicalProperties.vendorID, physicalProperties.driverVersion, threads,
+            env::Text("MW2_PARALLEL_PIPELINES") ? (env::Flag("MW2_PARALLEL_PIPELINES") ? 1 : 0) : -1, async);
+        g.parallelBuild = plan.on;
+#ifdef MW2_ANDROID
+        const bool oneByDefault = !turnip && !plan.on;
+#else
+        const bool oneByDefault = false;
 #endif
+        g.oneCreation = env::Text("MW2_ONE_PIPELINE_CREATION") ? env::Flag("MW2_ONE_PIPELINE_CREATION") : oneByDefault;
+        if (physicalProperties.vendorID == cache_rules::kArm)
+            LOGI("vulkan: a Mali's first-visit pipelines are %s (%s; driver release r%u, %u compile threads)",
+                 plan.on ? "built side by side" : "built one at a time", plan.why,
+                 cache_rules::MaliRelease(physicalProperties.driverVersion), threads);
+    }
 
     void* chain = features;
     if (g.pipelineLibraries)
@@ -981,7 +1027,7 @@ namespace
             textures[i].descriptorType = i == bindings::kSamplers ? VK_DESCRIPTOR_TYPE_SAMPLER
                                                                  : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
             textures[i].descriptorCount = i == bindings::kSamplers ? bindings::kSamplerCount
-                                                                  : bindings::kImageCount;
+                                                                  : g.imageCount;
             textures[i].stageFlags = both;
             textureFlags[i] = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
                               VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT |
@@ -1812,6 +1858,7 @@ bool     vk::pipeline::HasExtendedDynamicState() { return g.hasExtendedDynamicSt
 bool     vk::pipeline::LegacyMode() { return g.legacyMode; }
 bool     vk::pipeline::TextureCompressionBC() { return g.textureCompressionBC; }
 bool     vk::pipeline::SubgroupPixelRecords() { return g.subgroupPixelRecords; }
+uint32_t vk::pipeline::ImageCount() { return g.imageCount; }
 bool     vk::pipeline::UniformPixelConstants() { return g.uniformPixelConstants; }
 bool     vk::pipeline::HostOrderVertices()
 {
@@ -1847,6 +1894,7 @@ void*    vk::pipeline::SetLayout(uint32_t set) { return set < 3 ? g.sets[set] : 
 void*    vk::pipeline::Layout() { return g.layout; }
 void     vk::pipeline::SaveCache() { ::SaveCache(); }
 bool     vk::pipeline::OneCreation() { return g.oneCreation; }
+bool     vk::pipeline::ParallelBuild() { return g.parallelBuild; }
 
 int vk::pipeline::CreateGraphicsPipeline(const void* createInfo, void* pipeline, int* fromCache)
 {
@@ -1886,6 +1934,12 @@ int vk::pipeline::CreateGraphicsPipeline(const void* createInfo, void* pipeline,
         if (fromCache) *fromCache = 0;
         info.flags = flags;
     }
+    // MW2_PIPELINE_DELAY_MS=<n>: a creation the driver compiles takes that
+    // much longer, inside the creations' lock as the compile is: a first
+    // visit on a driver that takes a tenth of a second for a pipeline, tried
+    // on a machine whose driver takes a thousandth.
+    static const uint32_t delay = uint32_t(env::Number("MW2_PIPELINE_DELAY_MS"));
+    if (delay && compiles) std::this_thread::sleep_for(std::chrono::milliseconds(delay));
     return vkCreateGraphicsPipelines(g.device, g.cache, 1, &info, nullptr, made);
 }
 

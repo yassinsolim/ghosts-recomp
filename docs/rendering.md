@@ -82,11 +82,27 @@ dependencies.
     depth << 8 | stencil reference, which read as `8_8_8_8` is the clear
     colour (z 0xFF0000 / 0xFFFFFF and reference 0 are opaque black). MW3
     clears its interface this way once a frame and in no other. An
-    `8_8_8_8` image at that base tile, with as many tiles a row and no more
-    rows than the rectangle, is cleared to those bits (`ClearAliasedColour`).
+    `8_8_8_8` image at that base tile with as many tiles a row is cleared to
+    those bits (`ClearAliasedColour`) over what the rectangle covers of it:
+    all of it where the rectangle reaches that far, and otherwise that many
+    columns and rows from its first sample. World at War clears the 256x150
+    surface its sea's reflection is blended into so, 240x144 of it (the
+    tiles the surface covers whole); the rest is the strips below.
+  - **The strips round the whole tiles.** D3D's `Clear` of a surface that is
+    not a whole number of tiles draws the columns and rows the rectangle
+    above leaves as a rectangle list in colour, in window coordinates, with
+    clipping off (`PA_CL_CLIP_CNTL` bit 16) and at a depth a rounding below
+    nought (-3.7e-9). The console clips nothing then and clamps the depth to
+    the viewport's range; Vulkan clips the list away. A rectangle list in
+    window coordinates drawn with clipping off is drawn with its vertex
+    program built to clamp the depth into 0..w (`bindings::UnclippedProgram`,
+    `shader::Translate`'s `unclipped`).
   - In colour+depth mode, each half is drawn into the colour surface with the
     lowest sample count at that tile and format whose `pitch << samples` spans
-    the same row.
+    the same row -- but the wide half of a pair goes where the half drawn
+    just before it went (`State::clearHalf`): World at War's scene is 2x at
+    tile 0 with pitch 1040, where the 1x surface of its shadow maps also is,
+    and the half before names the scene's.
 - **Ordinary draws.** Nothing clears through a load op.
 
 ## A draw
@@ -100,6 +116,59 @@ the register state its shaders apply. It queues a `DrawOp` holding only the
 dynamic state that differs from what the command buffer has bound, and the
 draw, whose entries in a draw table name its record. Draws that cannot be made
 are counted by reason (`Skip`).
+
+Vulkan keeps that dynamic state across a bind of a pipeline that declares it
+dynamic, as every pipeline here does; the driver of a Skyth K56 (Mali-G57 MC1,
+r41p0) does not keep all of it. On a Mali the draw that binds another pipeline
+sets the depth and stencil tests, the stencil reference and masks, culling and
+the depth bias again (`bind_state.h`, `MW2_STATE_AFTER_BIND`). Without it Black
+Ops III's world, which the title draws where the weapon's stencil bit is clear,
+failed the stencil test everywhere on the K56: the sky, the far mountain and a
+flat water plane behind the weapon. The map came back, the weapon in front of
+it, with the state sent again at every draw or after every bind, and with the
+depth and stencil tests alone sent again after every bind; the stencil
+reference and masks alone after every bind, or all of it at the start of every
+rendering instance, left it broken.
+
+Advanced Warfare's first-person left forearm (the khaki sleeve and glove,
+Throttle / `df_baghdad`) was the same loss on the K56: before the setting it
+drew the wrist ring and a dark sliver, with it the whole arm as on the PC
+build, and `MW2_STATE_AFTER_BIND=0` on the same build takes the arm away again
+(2 December 2026, K56, `MW2_DUMP_FRAMES` frame 3600 of both runs, the
+first-visit budget on or off).
+
+Arm's errata notice for application developers has the loss as 3809538,
+"Dynamic render state incorrectly inherited on pipeline change" (SDEN-3735689;
+drivers r38p0 to r44p0, fixed in r44p1): where the draw before a bind used the
+depth test, the depth write, the compare operation, the stencil test, the
+stencil operations, the stencil write mask or the culling dynamically, the draw
+after the bind is not made with the values set. Setting them again after the
+bind is the notice's own way round it, static pipeline state the other.
+
+Modern Warfare 2's chain-link fences, grass and tree tops were that loss on a
+Galaxy A35 (Mali-G68, r38p1; mw2-recomp #2, version 0.1.19, built before the
+rule): grey wires over black cells, from some places and not from others. The
+title's depth prepass draws its solid surfaces for their depth alone and then
+its cutouts with their own pixel program, the colour masked and the alpha test
+on (38 such draws in a frame of `so_killspree_favela`, 141 more into the sun's
+shadow maps), all under one depth state, so nothing is set between the two.
+The driver wrote a cutout's depth as it had the solid draw's, where the program
+discards as well; the whole card's depth was there when the colour pass came,
+and neither the buildings behind a fence nor the sky could be drawn in its
+cells, which keep the scene's clear colour. On the K56 (r41p0, 2 December
+2026) with `MW2_STATE_AFTER_BIND=0` the fences of that yard were filled in
+black in 11 of 16 looks at four views, the same view black and right within
+one run; with the rule in none of 16, and without it under static pipeline
+state (`MW2_FORCE_LEGACY_RENDERING=1`) in none of 4.
+`MW2_TEST_MASKED_TEST_LOST=1`, which passes the alpha test of every
+colour-masked draw on a driver that keeps it, leaves the same pixels (the same
+share of the fence black, to a tenth of a percent). The driver self-test asks
+the driver itself (`selftest.cpp`, the report's `bind=`): a draw that leaves
+only its depth, then a cutout's pipeline bound with the tests left as they
+were, and the two again with the tests set again after each bind. The K56's
+r41p0 and Unisoc's r40p0 say `left as they were: lost (#FF0000, #FF0000); set
+again: kept (#00FFFF, #FF0000)`, Unisoc's r49p1 `kept` for both, and a driver
+without extended dynamic state (r32p0, r34p0) is not asked.
 
 Primitives 1-6 map to Vulkan's point, line and triangle topologies, and 12 (line
 loop) to a line strip. 8 (rectangle list) becomes triangles `a b c a c d`, with
@@ -129,7 +198,16 @@ float except where all three corners agree (packed colours).
   (`D24FS8`) or 2^24 - 1 (`D24S8`), and the slope is divided by 16.
 - **Alpha test** runs in the pixel shader, and is forced to `ALWAYS` in
   depth-only mode, where the console runs no pixel shader. Shadow casters have
-  none and would otherwise run whatever the stream loaded last.
+  none and would otherwise run whatever the stream loaded last. No test is
+  added where the title has it off (`AlphaFunction`): World at War's palms
+  and banana plants have a depth prepass in colour+depth mode with every
+  colour channel masked, the test off and the function of the draws before
+  it left in the register (GEQUAL 128/255), and its pixel program cuts the
+  leaves out by a kill of its own, in an instruction that names no register
+  ([shaders.md](shaders.md), waw-recomp#1). While that kill was not built
+  the prepass wrote the depth of the whole card, the sky (depth 0, GEQUAL)
+  could not draw where a card has no leaf, and the gaps kept what the
+  surface held.
 - **A draw that writes no colour** is not drawn with the pixel shader the
   stream loaded last. In depth-only mode, and with every channel masked when
   the shader neither kills, nor writes depth or memory, nor has its alpha
@@ -817,6 +895,136 @@ its default. The setting has no flags, so it is no cheat, and nothing the title
 runs sets it; with 16 every mipmapped sampler of a level asks for 16:1, and the
 menus' stay at none.
 
+## The gradients a pixel program asks for
+
+`getGradients` (fetch opcode 18) tells a pixel program how fast two values
+change from one pixel to the next. It names two components of its source
+register, as a texture fetch names its coordinates, and answers with each
+one's change across the screen and then down it:
+
+    answer = (d/dx a, d/dy a, d/dx b, d/dy b)
+
+Xenia's `ucode.h` has it as "Source is 2-component. XZ = ddx(source.xy), YW =
+ddy(source.xy)". A vertex program has no neighbours to take a difference
+with and is answered with nought. `TranslateGetGradients`
+(`shader_translator.cpp`) emits the four derivatives in that order, and
+`tests/gradients_test.cpp` reads them out of the emitted module for all
+sixteen pairs of components.
+
+Until December 2026 the translator took x and y of the register whatever the
+instruction named and answered (d/dx x, d/dx y, d/dy x, d/dy y): for a source
+of `.xy` the first and the last answer right and the two between changed
+about. A program that takes a texture coordinate's gradients as two vectors,
+`ddx(uv)` and `ddy(uv)`, then had d(u)/dy where d(v)/dx belongs and the
+reverse, which is the same thing only where the texture lies square to the
+screen. What the titles' programs do with the answer (an offline census of
+the shader caches and microcode dumps of every title, `tools/renderer_census`
+on its branch; none of Modern Warfare 2's, Call of Duty 4's, World at War's
+or Modern Warfare 3's programs has the instruction):
+
+- **Advanced Warfare, eight pixel programs** (of 1,246; two of them are in 46
+  and 53 of 55 shader caches). Flat effect quads: a vertex of a position and
+  a texture coordinate, turned in its plane by a constant, with a normal map,
+  a cube map's reflection and a colour map out of a flip-book. The vertex
+  program hands on the quad's two axes (r3, r4) and its normal, and the pixel
+  program builds the normal map's frame as the published cotangent frame is
+  built, `T = r3 d/dx(u) + r4 d/dy(u)`, `B = r3 d/dx(v) + r4 d/dy(v)`, then
+  reflects the view about the bumped normal into the cube map. With the two
+  middle answers changed about, `T` and `B` were the screen's own two
+  directions on the quad whichever way it was turned. Run in numpy on a
+  horizontal quad seen from 11 degrees above the ground (program
+  `40BF1AEBA80DF5A6`, one sample of the normal map, the bump's strength
+  taken as 1): the two readings give the same normal where the quad lies
+  square to the screen (turned 0 or 90 degrees) and normals 10 to 22 degrees
+  apart between, the reflection's direction 10 to 19 degrees apart.
+- **Black Ops, 21 pixel programs** (15 in its shader caches, six more in a
+  recorded stream). Fourteen of the fifteen hand the answer on to later
+  fetches as their gradients (`setGradientH` with the answer's x and z,
+  `setGradientV` with its y and w), ten of them scaled by a constant for a
+  fetch at coordinates the program has moved into a cell of an atlas chosen
+  by constants: the mip level and the filter's footprint are those of the
+  coordinates before the move. The fifteenth works on the gradients itself.
+  Changed about, the fetch was told that d(u)/dx and d(u)/dy were its change
+  across the screen and d(v)/dx and d(v)/dy its change down it, so the
+  footprint's two sides came out wrong wherever the texture is turned to the
+  screen. Worked out, not measured: on a surface seen side-on with its
+  texture at 45 degrees the two sides come out equal, where the chip has one
+  long side to filter along, and the level chosen is half a mip sharper.
+- **Black Ops III, one pixel program** (`2E9078E3E7BCFCD4`), which names `.yy`
+  and reads the second answer: d(v)/dy, the height of a pixel in the
+  texture's v, which it softens an edge by. It was given d/dx of the
+  register's y, which is nought on a quad that lies square to the screen,
+  so the edge was hard.
+
+**What was seen** (4 December 2026). Two builds of one tree that differ in
+the translator's one unit each replayed the same recorded stream
+(`MW2_REPLAY_STREAM`, every frame signed and written) on Windows (an RTX
+5080); the same stream was then replayed on an AYN Thor by an app from before
+the change and one from after it.
+
+- *Advanced Warfare*: 240 frames from 107.5 s into the scripted opening of
+  Seoul, where the drop pod breaks up (272,596 draws). Two of the eight
+  programs draw in it, `234ED93E67935E58` (1,122 draws of one to five quads)
+  and `40BF1AEBA80DF5A6` (561 draws of 256 quads), in 155 of the frames. 97
+  of the 240 frames sign differently (70 to 108, 134 to 152, 164 to 202), the
+  same 97 in a second pass, and none does with the eight programs' draws
+  left out of both builds (`MW2_SKIP_SHADER`): the difference is theirs
+  alone. In a frame that differs, 1 to 8,020 of its 921,600 pixels do (the
+  median 983, a thousandth of the picture), a median of 59 of them by 8
+  levels of 255 or more, and the largest difference of a channel is 153. On
+  screen it is the glint on the pieces of glass and wreckage that fly past
+  the pod, each 10 to 40 pixels across: a highlight is brighter, dimmer or
+  elsewhere on its piece. Nothing else in the picture changes.
+  The Thor draws the same change: of the 60 pictures of its second pass
+  (every fourth frame) 30 differ, in the same frames and by as much (frame
+  192: 4,676 pixels, 288 of them by 8 or more, the largest by 90; on Windows
+  3,793, 281 and 91). A Thor's frames are not compared by their signatures:
+  two passes of one app sign 104 of 240 frames differently there (most by a
+  few levels in a few hundred pixels), where Windows signs all but the first
+  the same.
+  In play on the Thor (`tools/visualqa`'s `aw-campaign`, a fresh install for
+  each run, `MW2_FRAME_LOG_SHADERS`) the two programs first draw 95 s into
+  the run, through the pod's fall to 102 s, and then for nine seconds in
+  every seventeen or so of the walk through the city; 114.8 frames a second
+  over 168 s of play before and 114.7 over 167 s after.
+- *Black Ops*: 600 frames of a match on Nuketown with six bots (1.7 million
+  draws, 214,293 of them by ten of the 21 programs). No frame signs
+  differently, in either pass, and none does when those programs' draws are
+  left out altogether: 212,288 of the draws are of a depth-only program
+  whose fetch reads an 8 by 8 texture that is nought throughout, and the lit
+  ones (two draws a frame) take their texels from that texture and from a
+  256 by 512 atlas of scratched letters, digits and signs, a cell of it
+  chosen by constants, which drew nothing in this match (by its look the
+  lettering of a player's tag on the weapon; not tried with a tag). In a
+  second stream of 300 frames, in which the scripted player fires, 7 frames
+  differ, 44 to 167 pixels each by at most 2 levels of 255, beside the
+  weapon. A player sees no change. The Thor's `bo1-bots`: 112.4 frames a
+  second over 187 s of play before and 115.4 over 188 s after.
+- *Black Ops III*: 120 frames of a match on `mp_sector` with bots and 93
+  frames of the main menu. The program draws five quads in every frame of
+  both, pieces of the frames round the HUD's and the menu's boxes (the
+  scorestreak and equipment icons in a match, the end of the network
+  notice in the menu). No frame signs differently in either stream, where
+  leaving the program's draws out changes every one (about 1,500 pixels of
+  a match's frame, 200 of a menu's). The softening acts within a pixel of
+  a texture's first and last row (v of 0 and of 1), and these quads take
+  cells from inside an atlas (v from 0.55 to 0.76); the one quad a frame
+  that spans a texture from 0 to 1 lies beyond the right edge of the
+  menu's picture (from x 1,400 or so of its 1,280). A player sees no
+  change in what was replayed. Worked out, not seen: a whole image drawn
+  on the screen by this program has its first and last row of pixels at
+  about half their alpha. Not run on the Thor.
+- *Ghosts*: none of the programs it was seen to load has the instruction,
+  nor either of the two that hand gradients on to a fetch: 811 programs
+  (575 of them pixel programs) in 230 s of the campaign's first level and
+  220 s of a match with bots on Prison Break (`MW2_DUMP_SHADERS`).
+
+`MW2_FRAME_LOG_SHADERS=<hash>[,...]` says in which frames a program draws
+and `MW2_SKIP_SHADER=<hash>[,...]` leaves its draws out, which is how the
+frames above were found and how a difference was pinned to these draws.
+`MW2_ONLY_SHADER` is no help for that: the title's own passes that carry
+the scene to the screen are left out with everything else.
+
 ## Submissions, segments and frame slots
 
 There are three frame slots, each with a command pool, a fence, an arena share
@@ -1313,7 +1521,10 @@ every frame, 193 of an AYN Thor's 201 logged stutters in one multiplayer
 match. Now there are `CompileThreads` workers (all but one of the
 performance cores, three at most; `MW2_COMPILE_THREADS=<n>`), and Turnip is
 given several creations at once (`vk::pipeline::OneCreation`,
-`MW2_ONE_PIPELINE_CREATION`; Mali and Qualcomm's driver still one). A first
+`MW2_ONE_PIPELINE_CREATION`; Qualcomm's own driver still one, and a Mali's
+one except under driver r41 with threads to spare (or where
+`MW2_PARALLEL_PIPELINES=1` asks), `parallel_pipelines.h`,
+[android.md](android.md#the-interim-a-mali-at-driver-r41-builds-a-first-visits-pipelines-side-by-side)). A first
 Seatown match on the Thor with empty caches: 400 pipelines compiled, none of
 the renderer's time, the longest frame 68 ms where it was 463, and the
 longest wait for a surface 311 frames (2.6 s, at the first spawn) where one
@@ -1477,6 +1688,193 @@ same frame numbers):
 Nothing else in the pictures changed: the level, the weapon, the effects
 and the HUD are the same, and the characters' meshes are whole (no torn or
 faceted skinning, no black or speckled normals).
+
+## Timing the ring consumer
+
+Every draw of a frame is decoded and issued by one thread, the ring consumer,
+and what a draw costs it is what a weak phone's frame rate hangs on
+(mw3-recomp#23: 11.9 ms a frame against a 90 limit on a Snapdragon 8 Elite; on
+an AYN Thor the same scene, Modern Warfare 3's Survival on Resistance, 5.7 ms
+a frame and 1.1 microseconds a draw). Its timers (`MW2_TIME_RENDER`) add half
+again to the thread, so it is measured by sampling, and two builds are compared
+on a recorded stream (`runtime/gpu/stream.{h,cpp}`, diagnostics builds).
+
+**Recording** (`MW2_RECORD_STREAM=<file>`: from `MW2_RECORD_STREAM_AFTER`
+seconds into the run, `MW2_RECORD_STREAM_FRAMES` swaps, and the run ends). A
+run of the title is never the same twice, so the file holds what the consumer
+was given. First the command processor's state (the register file, the
+shaders loaded, the bin select and mask, the display's colour table), the live
+blocks of the physical arena and of the general heap, which
+`kernel::FromPhysical` answers from, and guest memory as it stood: the register
+aperture, the image, the bank up to its high water mark, and the blocks of the
+general heap that `FromPhysical` has answered with since the run began. Then,
+for every batch of the ring as the consumer took it: the 4 KB pages that
+differ from the recorder's copy, the heaps' blocks where they have changed,
+the copies the image pool asked for (`runtime/image_move.cpp`), and the batch's
+place in the ring. The ring and the indirect buffers are guest memory like the
+rest. The title has what a batch reads in place before it moves the write
+pointer past the batch, and the pages are looked at after the pointer is read,
+so they are at least as new as the batch needs. All of the bank is compared at
+every batch, which slows the title while it lasts (13 frames a second below).
+
+**Replay** (`MW2_REPLAY_STREAM=<file>`). The runtime starts as ever and loads
+the same executable, but the title is not entered and no blank is raised: the
+ring consumer writes the memory, installs the heaps' blocks and the
+processor's state, and executes the batches, `MW2_REPLAY_PASSES` times over
+(3). The pages go in through `gpu::watch::WillWrite`, so the texture cache,
+the kept vertex windows and the shader loads hear of them as they hear of the
+title's writes. Before each pass after the first, only the pages a pass wrote
+go back to what they were: memory the title did not write in the recording is
+not written in a replay either, and what the renderer keeps of it stays kept,
+as in play. A `WAIT_REG_MEM` nobody is there to satisfy is not waited for, and
+no interrupt is raised. Each pass says the consumer's thread's processor time
+inside the batches (its cycles on Windows, where a thread's time is counted in
+15.6 ms ticks), a frame and a draw; the first pass compiles and uploads.
+`MW2_REPLAY_CPU=<n>` holds the thread to one processor.
+
+**The same frames** (`MW2_FRAME_HASHES=<file>`, any run): a line for every
+finished frame with what the presented image's pixels sign as. Each frame is
+read back and waited for, so a timed run is made without it.
+
+Measured on Windows (an RTX 5080, `MW2_NO_SHADOW=1`, which sends vertex data
+the way a phone's goes): Modern Warfare 3, Survival on Resistance, 150 frames
+from 110 s into a scripted run, 589,588 draws in 193 batches; 477 MB of memory
+as it stood and 152,565 changed pages, a file of 1,005 MB, recorded in 11.5 s.
+Two replays by one build signed all 300 frames of two passes the same; 9 of a
+first pass's 150 frames differ from the second pass's, so builds are compared
+pass for pass. A pass after the first took the consumer 4.08 ms a frame, 1.04
+microseconds a draw at the least of three, and from 3.7 to 6.3 ms a frame
+across three runs with the PC's other threads busy: two builds are compared by
+the least of many passes, run in turn.
+
+What a replay is not. The recording is of a slowed title, its frames further
+apart in game time than in play. The changed pages are written by the
+consumer's own thread: that time is not counted, but it leaves the pages in
+the consumer's cache, where the title's writes come from another core. And the
+batches come back to back, with no limiter and no wait for the title.
+
+### What a draw costs, and what was cut
+
+Where the time went, from the scripted run sampled on Windows (the consumer's
+instruction pointer 2,000 times a second for 25 s; 31% of the samples were in
+`ntdll.dll`, taken for the thread asleep between batches) and from simpleperf
+on the Thor, which rank alike: `WriteIndices` first (9.8% of the thread on
+both), then the constants (`WriteConstants`, 7.7% on Windows), `DrawInSlot`
+(5.2%), the packet decode (`Execute` 4.3%, `WriteRegisters` 3.1%), and the
+textures of a draw (`TexturesFor` 3.5%, the look-up of a fetch constant's
+image 2.6%, `Upload` 2.1%). A frame of that scene copies 10 MB of indices,
+4.7 MB of vertex data and 4.4 MB of constants into the arena (4,942 draws),
+and no index is reused: each is rewritten with its draw's table entry in its
+high half (`EncodeIndices16`), which is what lets a run of draws be one
+hardware draw. By the processor's counters on the Thor a draw is some 9,000
+instructions and 4,000 cycles of the thread, with a frame's other work in it.
+
+Cut in December 2026 (mw3-recomp#23), every frame the same bit for bit:
+
+- **The small tables in front of the maps a draw asks** were sized for a
+  scene of a few dozen shaders and textures. Survival goes round 670 shaders,
+  some five hundred pipelines and a few hundred textures at a time, and most
+  askings fell through to a lock and a walk through a hash map: the shaders
+  of a draw (`lastShader`, 64 places a stage, now 1,024), its pipeline
+  (`recentPipelines`, 128 to 1,024), the answers for a texture slot
+  (`recentTextures`, 64 to 1,024, and the texture cache's `recentFetches`,
+  1,024 to 4,096) and the shader loads (`recentLoads`, 256 to 2,048; a load's
+  own record says whether its hash has been counted, where every load asked a
+  set). The hash maps' own code was 200 ns of a draw's 1.7 µs on the Thor and
+  is 34.
+- **Textures bound again without a lookup** once a segment, a pool copy or a
+  resolve has moved the epoch, and not looked for among the resolves' copies
+  where no resolve has gone ([textures.md](textures.md#read-when-the-draw-would-execute)).
+  An image let go no longer makes every fetch constant be looked up again.
+- **The texture cache's walks over a range of memory** ask the images at the
+  range and not every image ([textures.md](textures.md)), and what a bind
+  reads and writes of an image is together in it.
+- **A kept vertex window** is looked for first in the range the last window
+  from the same megabyte was in (`KeptWindow`), before the search.
+- **The decode** asks once a packet whether a trace is on, where two traces
+  were each asked through two guards, and takes the packet's name from a
+  table.
+- **The first 512 bytes of a draw's indices** are asked of memory when its
+  packet is decoded, ahead of the copy (`MW2_INDEX_PREFETCH`): 1 to 2% of the
+  thread in the Thor's replay, 1.5% at the least of 52 passes on Windows.
+
+Tried and taken out: a table of `kernel::FromPhysical`'s answers by address.
+Its 64 KB were read at random, four or five times a draw, and it cost 2.3% of
+the consumer on the Thor against the 1.5% the look at the two heaps costs; the
+Thor's replay is 2% faster without it.
+
+Measured, the build before against the build after:
+
+- **The same frames.** Five recorded windows on Windows, two passes each by
+  both builds, every frame signed the same: Modern Warfare 3's Survival (300
+  frames signed, 758,910 draws a pass) and campaign (200, 520,364; recorded
+  again on 3 December, 286,559 draws a pass, and the same again), World at
+  War's Semper Fi (200, 167,366), Black Ops III's bots on `mp_sector` (200,
+  102,859) and Advanced Warfare's Seoul (200, 97,298). On the Thor a replay
+  does not sign the same frames twice (half of a pass's frames differ from
+  the pass before by the same build: the app's scene follows the load), so
+  the phone's proof is the visualqa pass of Modern Warfare 3's three
+  scenarios, which both builds have.
+- **The Thor in play** (Survival at a 90 limit, 70% resolution, six runs of
+  each, 200 s each; five of the six after had the address table still in):
+  91.2 to 91.3 frames a second and a 1% low of 75 to 78 before and after. By
+  the runtime's count the consumer took 5.4 to 5.8 ms a frame before and 4.8
+  to 5.4 after, and in seconds of the same number of draws 8.6 to 9.4% less
+  (three sets of runs; 11.8% in the one run without the table); in the tenth
+  of seconds with most draws (6,100 a frame) 7.3 to 7.6 ms before and 6.6 to
+  6.9 after. By the processor's counters over 100 s of each of three runs,
+  16.5 million cycles a frame at 4,117 draws before and 14.6 million at 3,738
+  after (14.0 million at 3,747 without the table): 6% fewer at the same draws
+  by the line through the runs. simpleperf's 25 s windows say what a function
+  costs but not this: a draw came out at 1.60 to 1.81 µs before and 1.38 to
+  1.56 after, as the seconds sampled happened to be.
+- **The Thor's replay** of the Survival window, the consumer held to the
+  prime core: 1.063 µs a draw and 5.38 ms a frame at the least of 26 passes.
+  The app before the cuts was built before the replay existed, so it has no
+  figure there.
+- **Windows' time**, on an i9-14900KF, the two builds in adjacent pairs (six a
+  window, the order swapped from pair to pair, eight passes a run after the
+  first, the graphics chip under 10% by `nvidia-smi` before each run), by the
+  pairs' median pass. With the PC quiet and the thread held to a P-core:
+  Modern Warfare 3's Survival 2.95 ms a frame and 0.583 µs a draw before, 2.66
+  and 0.525 after, 9.8% less (8.7 to 10.5 over the six pairs); its campaign
+  1.70 and 0.595 to 1.56 and 0.545, 9.3% less; Advanced Warfare 0.73 and 0.750
+  to 0.65 and 0.669, 10.0% less; Black Ops III 0.89 and 0.868 to 0.80 and
+  0.776, 5.6% less; World at War 1.21 and 0.725 to 1.12 and 0.668, 4.7% less.
+  A set an hour before, with the other processors 87% busy with builds and
+  the thread on an E-core (a P-core's second thread was never free, and a
+  pass there took twice its quiet time and varied by a quarter), said the
+  same but for World at War: 9.6, 10.0, 10.5 and 5.7% less, and World at War
+  unchanged. The timings before these were of single runs on a busy PC and
+  said nothing (between 3% more and 12% less).
+- **After android's look-ahead reader** (`MW2_MISS_LOOKAHEAD`, merged into
+  this work at 021dfed2 on 3 December 2026; both had changed the command
+  processor's shader loads): the merged builds sign the five windows' 1,100
+  frames as the builds before the merge did, and so does android with the
+  recorder alone in Modern Warfare 3's two. Against that build the merged
+  one costs Survival's draw 8.7% less (7.5 to 9.3; 1.05 µs a draw to 0.96,
+  5.29 ms a frame to 4.82 by the lowest run of each, the thread on an
+  E-core): that is what the pairs say that other work on the PC left alone
+  on both sides, four of twelve. The twelve pairs' median says 12.2% (the
+  merged build lower in eleven) and is not the figure: other builds came in
+  bursts of a minute, and with the order swapped pair by pair a burst covers
+  two runs of one build; three fell on android's (1.29 to 1.36 µs a draw,
+  and 1.14 in the merged build's run after one of them) and a lighter one
+  on a run of the merged build alone (1.07).
+
+So a draw costs the thread a tenth less on a phone, not the fifth that was
+aimed at. What is left, in % of the consumer in play on the Thor: the index
+stream (`EncodeIndices16` 7; it waits for memory, and every draw's indices
+are written again); `DrawInSlot`'s own code (5, spread over all of it: state
+it derives again that has not changed); the vertex data copied (`CopyVertices`
+4.6, `KeptWindow` and `Unwritten` 3); what the image pool's copies bring (the
+textures signed, read and uploaded again: `SignatureOf` 3.6, `SwapWords` 1.4,
+the driver 2.6); the memory watch's protection changes (4,000 a second, 20 ms
+of each second, most of the kernel's 6.6); the register writes (`WriteRun`
+3.2) and the rest of the decode (4); the constants (4.5); a texture slot's
+binding (`TexturesFor` 2.6, `Rebind` 1.8 for the image's first line, `Handle`
+and `RefreshIfChanged` 2); `kernel::FromPhysical` (1.5, most of it the
+thread-local it keeps its answers in).
 
 ## Not implemented
 

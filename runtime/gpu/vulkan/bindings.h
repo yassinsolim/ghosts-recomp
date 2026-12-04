@@ -53,6 +53,14 @@ namespace vk::bindings
     constexpr uint32_t kImages = 0, kSamplers = 1;
     constexpr uint32_t kImageKinds = 3;          // 2D, cube, volume: the stand-ins
     constexpr uint32_t kImageCount = 65536;
+    // The set's images on a driver that samples nothing out of an array of
+    // 65,536 (vk::pipeline::ImageCount): Arm's Mali drivers r32p0 to r34p0
+    // read every texture of a binding of 65,535 or more as zero and draw
+    // those of one of 49,152 or fewer (the K56, a Mali-G57, with the
+    // r32p0, r32p1 and r34p0 drivers of three phones' firmware; the
+    // self-test's "smaller-set" way, selftest.cpp). The largest power of
+    // two below what all of them drew.
+    constexpr uint32_t kSmallerImageCount = 32768;
     constexpr uint32_t kSamplerCount = 4096;
     // A slot's word in the record: the image's index, then the sampler's.
     constexpr uint32_t kHandleImageBits = 16;
@@ -123,6 +131,11 @@ namespace vk::bindings
     // test is off: the name of the program with the test, changed in bits
     // no count of slots reaches, so neither is taken for the other.
     constexpr uint64_t UntestedProgram(uint64_t name) { return name ^ 0x554E'5445'0000'0000ull; }
+    // A vertex program built with its depth clamped into the clip volume
+    // (shader::Translate's `unclipped`), which a rectangle list in window
+    // coordinates is drawn with where the title has clipping off: the name
+    // of the program as the title loads it, changed likewise.
+    constexpr uint64_t UnclippedProgram(uint64_t name) { return name ^ 0x554E'434C'0000'0000ull; }
 
     // Set 2: the frame arena as an array of dwords, where the constant blocks
     // are, and what the draw's vertex fetches read: a vertex fetch constant

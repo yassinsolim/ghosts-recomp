@@ -3,7 +3,7 @@
 ![Ghosts Recompiled: an original drawing of the app's emblem, no game art](docs/images/readme/ghosts-preview.svg)
 
 # Ghosts Recompiled: Call of Duty: Ghosts on Android
-[![Ghosts running natively on an AYN Thor: the prologue](docs/media/ghosts-cutscene.webp)](https://github.com/yassinsolim/ghosts-recomp/releases/latest)
+[![Ghosts running natively on an AYN Thor: the prologue](docs/media/ghosts-cutscene.avif)](https://github.com/yassinsolim/ghosts-recomp/releases/latest)
 
 *Recorded on an AYN Thor, played from the author's own discs: the opening of the prologue, 120 FPS on average (the app's own counter, top left).*
 
@@ -246,6 +246,9 @@ everything", on by default); what you earn yourself is kept
 controller is needed: the stick at the bottom left moves, dragging on the
 right half of the screen looks, and **Menu → Edit controls** moves, resizes
 or hides any button ([docs/android.md](docs/android.md#looking-by-touch)).
+**Menu button: shown / hidden** (**Settings → Controls** and the game's menu)
+hides the Menu button; then press ◀◀ and ▶ together on the screen (Select +
+Start together on a controller) or use Android's Back to open the menu.
 
 ## Troubleshooting
 

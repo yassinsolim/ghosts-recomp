@@ -1,6 +1,8 @@
 // A draw: the render target and pass it goes into, its constants and
 // textures, the fixed-function state, and the command itself.
 #include "renderer_state.h"
+#include "bind_state.h"
+#include "miss_budget.h"
 #include "../../diagnostics.h"
 #include "texture_cache.h"
 #include "../texture.h"
@@ -75,7 +77,9 @@ namespace vk::renderer::detail
     {
         uint64_t h = 0;
         for (uint32_t word : fetch) h = (h ^ word) * 0x9E3779B97F4A7C15ull;
-        return uint32_t(h >> 58);
+        static_assert(sizeof(State::recentTextures) / sizeof(State::TextureSlot) == size_t(1) << 10,
+                      "the place is the hash's top ten bits");
+        return uint32_t(h >> 54);
     }
 
     // What the draw's record holds for each slot a shader samples
@@ -134,25 +138,42 @@ namespace vk::renderer::detail
             // program reads it: an answer for a program that undoes the
             // curve in the slot is none for one that does not.
             const bool undoes = pixel.readBack >> slot & 1;
-            const auto answers = [&](const State::TextureSlot& entry) {
-                return entry.valid && entry.epoch == epoch && entry.resolveEpoch == g.resolveEpoch &&
-                       std::memcmp(entry.fetch, fetch.d, sizeof entry.fetch) == 0 &&
-                       (!entry.readBack || entry.piecewise == undoes);
+            // How an entry stands for this fetch: 2, as it is; 1, once its
+            // image is bound again (below); 0, not at all.
+            const auto answers = [&](const State::TextureSlot& entry) -> uint32_t {
+                if (!entry.valid || std::memcmp(entry.fetch, fetch.d, sizeof entry.fetch) != 0 ||
+                    (entry.readBack && entry.piecewise != undoes))
+                    return 0;
+                if (entry.epoch == epoch && entry.resolveEpoch == g.resolveEpoch) return 2;
+                return entry.plain && entry.named == vk::textures::NameOf(entry.id) &&
+                       entry.destinations == g.resolveDestinations ? 1 : 0;
             };
-            bool known = false;
+            uint32_t known = 0;
             if (!g.drawRecord)
             {
-                if (answers(kept)) known = true;
-                else if (const State::TextureSlot& recent = g.recentTextures[RecentTexture(fetch.d)];
-                         answers(recent))
-                {
-                    kept = recent;
-                    known = true;
-                }
+                known = answers(kept);
+                if (!known)
+                    if (const State::TextureSlot& recent = g.recentTextures[RecentTexture(fetch.d)];
+                        (known = answers(recent)) != 0)
+                        kept = recent;
+            }
+            if (known == 1)
+            {
+                // An epoch has moved -- a new segment or frame, a write to
+                // guest memory, a resolve, another image let go -- but this
+                // image has not lost its names since, so the fetch is still
+                // its, and no resolve has gone to a new address, so there
+                // is still no copy at this one: what the lookup below would
+                // do is bind the image again, and that is done without it.
+                vk::textures::Rebind(kept.id);
+                kept.epoch = epoch;
+                kept.resolveEpoch = g.resolveEpoch;
+                g.recentTextures[RecentTexture(fetch.d)] = kept;
+                g.textureSlotsBoundAgain++;
             }
             if (known)
             {
-                g.textureSlotsKept++;
+                if (known == 2) g.textureSlotsKept++;
                 ids[slot] = kept.id;
                 note(slot, kept.copyScale, kept.readBack, kept.piecewise);
                 if constexpr (diag::kOn)
@@ -161,7 +182,7 @@ namespace vk::renderer::detail
                 continue;
             }
             g.textureSlotsLookedUp++;
-            const auto keep = [&](uint64_t id, uint32_t copyScale, bool readBack, bool undone) {
+            const auto keep = [&](uint64_t id, uint32_t copyScale, bool readBack, bool undone, bool plain) {
                 std::memcpy(kept.fetch, fetch.d, sizeof kept.fetch);
                 kept.id = id;
                 kept.copyScale = copyScale;
@@ -170,10 +191,17 @@ namespace vk::renderer::detail
                 kept.epoch = epoch;
                 kept.resolveEpoch = g.resolveEpoch;
                 kept.valid = true;
+                kept.plain = plain;
+                kept.named = vk::textures::NameOf(id);
+                kept.destinations = g.resolveDestinations;
                 g.recentTextures[RecentTexture(fetch.d)] = kept;
             };
 
-            const ResolveRing* const ring = ResolvedAt(fetch);
+            // Where no resolve has gone to the fetch's page there is no copy
+            // to find, and two hash tables are not asked for one.
+            const uint32_t page = (fetch.BaseAddress() >> 12) & ((1u << 17) - 1);
+            const ResolveRing* const ring =
+                g.resolvedPages[page >> 6] >> (page & 63) & 1 ? ResolvedAt(fetch) : nullptr;
             const Resolved* newest = ring ? &ring->copies[ring->newest] : nullptr;
             if (newest && newest->view)
             {
@@ -235,13 +263,13 @@ namespace vk::renderer::detail
                 if (ids[slot])
                 {
                     note(slot, newest->scale, readBack, undone);
-                    keep(ids[slot], newest->scale, readBack, undone);
+                    keep(ids[slot], newest->scale, readBack, undone, false);
                     if (g.drawRecord) NoteDrawTexture(slot, fetch, ids[slot], true);
                     continue;
                 }
             }
             ids[slot] = vk::textures::Upload(fetch, nullptr);
-            keep(ids[slot], 0, false, false);
+            keep(ids[slot], 0, false, false, ring == nullptr);
             // MW2_MARK_EMPTY: the world pass is the multisampled one; the
             // interface and the post chain are not. A texture read from an empty
             // block matters when a draw into the world binds it.
@@ -470,6 +498,71 @@ namespace vk::renderer::detail
     // had copied is left where it lies (vk::renderer::Draw).
     void DrawInSlot(const gpu::RegisterFile& r, const DrawCall& call, bool& full);
 
+    // MW2_TRACE_CLEARS: a rectangle list in window coordinates as the title drew it: the
+    // surfaces it names, the state that says what a sample is left holding, and its corners
+    // (three a rectangle; x, y, z, then the colour the title clears to).
+    void TraceRectangles(const gpu::RegisterFile& r, const DrawCall& call, const shader::Translation& vertex,
+                         const char* what)
+    {
+        const gpu::SurfaceInfo surface{ r[gpu::RB_SURFACE_INFO] };
+        const gpu::ColorInfo colour{ r[gpu::RB_COLOR_INFO] };
+        const gpu::DepthInfo depthInfo{ r[gpu::RB_DEPTH_INFO] };
+        const uint32_t slot = uint32_t(std::countr_zero(vertex.vertexFetchPairs[0]));
+        const uint32_t stride = slot < 32 ? vertex.vertexFetchStride[slot] : 0;
+        const uint32_t* fetch = &r.values[gpu::kConstantBaseFetch + (slot & 31) * 2];
+        const uint32_t va = (fetch[0] & 3) == 3 ? kernel::FromPhysical(fetch[0] & ~3u) : 0;
+        VkRect2D scissor{};
+        ScissorOf(r, scissor);
+        LOGK("clear: frame %llu draw %llu, %s: mode %u, colour tile %u format %u, pitch %u %ux, mask %X, depth tile %u"
+             " %s, depthcontrol %08X, stencil %08X, blend %08X, viewport terms %08X z %g/%g, clip control %08X,"
+             " scissor %d,%d %ux%u, %u corners of %u dwords at %08X",
+             (unsigned long long)g.frames, (unsigned long long)g.draws, what, r[gpu::RB_MODECONTROL] & 7,
+             colour.BaseTile(), colour.Format(), surface.Pitch(), 1u << surface.MsaaSamples(), r[gpu::RB_COLOR_MASK],
+             depthInfo.BaseTile(), gpu::DepthTargetFormatName(depthInfo.Format()), r[gpu::RB_DEPTHCONTROL],
+             r[gpu::RB_STENCILREFMASK], r[gpu::RB_BLENDCONTROL0], r[gpu::PA_CL_VTE_CNTL],
+             double(std::bit_cast<float>(r[gpu::PA_CL_VPORT_XSCALE + 4])),
+             double(std::bit_cast<float>(r[gpu::PA_CL_VPORT_XSCALE + 5])), r[gpu::PA_CL_CLIP_CNTL],
+             scissor.offset.x, scissor.offset.y, scissor.extent.width, scissor.extent.height, call.indexCount, stride,
+             va);
+        for (uint32_t corner = 0; va && !call.indexed && stride && stride <= 16 && corner < std::min(call.indexCount, 12u);
+             corner++)
+        {
+            uint32_t words[16]{};
+            std::memcpy(words, guest::Base() + va + corner * stride * 4, stride * 4);
+            char line[400];
+            int n = std::snprintf(line, sizeof line, "clear:   v%u", corner);
+            for (uint32_t w = 0; w < stride; w++)
+                n += std::snprintf(line + n, sizeof line - n, " %.9g",
+                                   double(std::bit_cast<float>(__builtin_bswap32(words[w]))));
+            LOGK("%s", line);
+        }
+    }
+
+    // 1: the clearing rectangles; 2: every rectangle list in window coordinates. Up to 48 a run.
+    bool TracingClears(uint32_t level)
+    {
+        if constexpr (!diag::kOn) return false;
+        static const uint64_t asked = diag::Number("MW2_TRACE_CLEARS");
+        static uint32_t told = 0;
+        if (asked < level || !DiagnoseHere() || told >= 48) return false;
+        told++;
+        return true;
+    }
+
+    // The alpha function a draw is made with, 7 (always) for none: the title's when its alpha
+    // test is on, and none in depth-only mode, where the console runs no pixel shader.
+    //
+    // Nothing is added to what the title set. World at War's palms have a depth prepass with
+    // every colour channel masked, the test off and the function of the draws before it left
+    // in the register; it cuts the leaves out by its program's own kill (waw-recomp#1), and
+    // was once tested here under that left-over function, before that kill was built.
+    uint32_t AlphaFunction(const gpu::RegisterFile& r, gpu::EdramMode mode)
+    {
+        if (mode == gpu::EdramMode::DepthOnly) return 7;
+        const gpu::ColorControl control{ r[gpu::RB_COLORCONTROL] };
+        return control.AlphaTest() ? control.AlphaFunc() : 7;
+    }
+
     // Whether a draw leaves no colour behind, whatever its pixel shader
     // computes. In depth-only mode the console runs no pixel shader at all.
     // With every channel masked it runs one, and that still decides which
@@ -482,7 +575,7 @@ namespace vk::renderer::detail
         if (r[gpu::RB_COLOR_MASK] & 0xF) return false;
         const gpu::ColorControl control{ r[gpu::RB_COLORCONTROL] };
         return !pixel.kills && !pixel.writesDepth && !pixel.writesMemory && !control.AlphaToMask() &&
-               !(control.AlphaTest() && control.AlphaFunc() != 7);
+               AlphaFunction(r, mode) == 7;
     }
 
     // Why the shaders an object was drawn with, `beforeVertex` and
@@ -537,6 +630,125 @@ namespace vk::renderer::detail
             if (before.draws[before.index[place] - 1].id == id) return &before.draws[before.index[place] - 1];
         return nullptr;
     }
+
+    // A draw's pipeline, named: its shaders, the formats and sample count of
+    // the targets it is drawn into, its topology, and what the registers say
+    // of the blend and the write mask (and, where they are not set per draw,
+    // of the depth and stencil tests and the culling). One naming for the
+    // draw (DrawInSlot) and for the draw foreseen (vk::renderer::Foresee), so
+    // that what is built ahead is what is then asked for.
+    struct Named
+    {
+        PipelineKey key;
+        // What the draw sets per draw, and what its pipeline is recorded with.
+        uint32_t depthControl = 0, modeCntl = 0;
+        // It leaves no colour behind: its pipeline is the vertex shader's alone.
+        bool noColour = false;
+    };
+    Named NameOf(const gpu::RegisterFile& r, uint64_t vertexShader, uint64_t pixelShader, bool depthOnly,
+                 VkFormat colourFormat, VkFormat depthFormat, VkSampleCountFlagBits samples,
+                 VkPrimitiveTopology topology)
+    {
+        Named named;
+        PipelineKey& key = named.key;
+        key.vertexShader = vertexShader;
+        key.pixelShader = depthOnly ? NoPixelHash() : pixelShader;
+        key.colourFormat = uint32_t(colourFormat);
+        key.depthFormat = uint32_t(depthFormat);
+        key.topology = uint32_t(topology);
+        // A shader writing nothing and a depth test rejecting everything leave the
+        // same surface behind; MW2_NO_DEPTH_TEST tells them apart in one run.
+        static const bool noDepth = diag::Flag("MW2_NO_DEPTH_TEST");
+        named.depthControl = noDepth ? 0 : r[gpu::RB_DEPTHCONTROL];
+        named.modeCntl = r[gpu::PA_SU_SC_MODE_CNTL];
+        // One colour target, so four bits of the mask; and with none of them
+        // set the blend says nothing, so such a draw's pipeline is made with
+        // one blend (the title's prepass shaders came with two).
+        key.colourMask = depthOnly ? 0 : r[gpu::RB_COLOR_MASK] & 0xF;
+        named.noColour = DepthOnlyPipelines() && !key.colourMask;
+        key.blendControl = named.noColour ? kPassThroughBlend : r[gpu::RB_BLENDCONTROL0];
+        key.samples = samples;
+        if (vk::pipeline::LegacyMode())
+        {
+            key.depthControl = named.depthControl;
+            key.modeCntl = named.modeCntl;
+        }
+        return named;
+    }
+
+    // The surface a clearing rectangle is drawn into (DrawInSlot has why):
+    // where the half before it went when it is the wide half of a pair, else
+    // the one of its row with the lowest sample count that is there, or the
+    // one its registers name. `half` is the clearing rectangle before this one
+    // in the caller's order and becomes this one, `draw` this one's place in
+    // that order. One answer for the draw (State::clearHalf, State::draws) and
+    // for the draw foreseen (vk::renderer::Foresee, with State::Ahead's own),
+    // whose pipeline has that surface's sample count.
+    struct ClearedSurface
+    {
+        uint32_t pitch, samples;
+        // The lowest sample count's surface of the row, and whether the half
+        // before this one decided in its place.
+        uint32_t lowestPitch, lowestSamples;
+        bool paired;
+    };
+    ClearedSurface SurfaceOfClear(const gpu::RegisterFile& r, State::ClearHalf& half, uint64_t draw)
+    {
+        const gpu::SurfaceInfo surface{ r[gpu::RB_SURFACE_INFO] };
+        const gpu::ColorInfo colour{ r[gpu::RB_COLOR_INFO] };
+        const gpu::DepthInfo depthInfo{ r[gpu::RB_DEPTH_INFO] };
+        ClearedSurface use{ surface.Pitch(), surface.MsaaSamples(), surface.Pitch(), surface.MsaaSamples(), false };
+        const uint32_t row = surface.Pitch() << surface.MsaaSamples();
+        const uint32_t format = uint32_t(ColourFormatFor(colour.Format()));
+        // A surface with one sample a pixel is described at 4x too, at half
+        // its pitch: 4x doubles the columns as well as the rows. A title's
+        // split screen clears the surface its half-size effects are drawn
+        // into so (pitch 560 at 1x, 280 at 4x); left to an image of its
+        // own, the clear never reached the surface, and each view was what
+        // the effects of every frame so far had added up to: white.
+        const auto sameRow = [&](uint32_t pitch, uint32_t samples) {
+            return (pitch << samples) == row ||
+                   (samples == 0 && surface.MsaaSamples() == 2 && pitch == surface.Pitch() * 2);
+        };
+        for (const auto& [key, target] : g.targets)
+            if (!key.depth && key.baseTile == colour.BaseTile() && key.format == format &&
+                key.samples < use.lowestSamples && sameRow(key.pitch, key.samples) &&
+                key.scale == PassScale(r[gpu::RB_DEPTH_INFO], key.samples))
+            {
+                use.lowestPitch = key.pitch;
+                use.lowestSamples = key.samples;
+            }
+        use.paired = half.draw + 1 == draw && half.colourTile == colour.BaseTile() &&
+                     half.depthTile == depthInfo.BaseTile() && half.format == format &&
+                     half.samples < surface.MsaaSamples() && sameRow(half.pitch, half.samples);
+        use.pitch = use.paired ? half.usedPitch : use.lowestPitch;
+        use.samples = use.paired ? half.usedSamples : use.lowestSamples;
+        if (use.samples == 0 && (use.pitch << use.samples) != row)
+        {
+            static bool said = false;
+            if (!said)
+            {
+                said = true;
+                LOGI("renderer: a 4x clear of pitch %u at tile %u is drawn into the 1x surface of"
+                     " pitch %u there", surface.Pitch(), colour.BaseTile(), use.pitch);
+            }
+        }
+        half = { draw, colour.BaseTile(), depthInfo.BaseTile(), format, surface.Pitch(),
+                 surface.MsaaSamples(), use.pitch, use.samples };
+        return use;
+    }
+
+    // A rectangle list in window coordinates drawn with the title's clipping
+    // off (PA_CL_CLIP_CNTL): it is drawn with its vertex program's depth
+    // clamped (bindings::UnclippedProgram; DrawInSlot has why). One answer
+    // for the draw and for the draw foreseen, whose pipeline is that
+    // program's.
+    bool DrawnUnclipped(const gpu::RegisterFile& r, uint32_t primitive)
+    {
+        const gpu::ViewportControl viewportControl{ r[gpu::PA_CL_VTE_CNTL] };
+        return primitive == 8 && !viewportControl.XScale() && !viewportControl.YScale() &&
+               (r[gpu::PA_CL_CLIP_CNTL] & 0x10000);
+    }
 }
 
 void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall& call, bool& full)
@@ -582,9 +794,7 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
     // where the device is given those (State::untestedPrograms).
     if (g.untestedPrograms)
     {
-        const gpu::ColorControl control{ r[gpu::RB_COLORCONTROL] };
-        const bool tested = control.AlphaTest() && control.AlphaFunc() != 7 &&
-                            gpu::EdramMode(r[gpu::RB_MODECONTROL] & 7) != gpu::EdramMode::DepthOnly;
+        const bool tested = AlphaFunction(r, gpu::EdramMode(r[gpu::RB_MODECONTROL] & 7)) != 7;
         if (pixel->translation.kills) PassTimesCount("draws of a pixel program with a kill of its own");
         else if (tested) PassTimesCount("draws with the alpha test on");
         else
@@ -712,6 +922,8 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
     if (clearRectangles && edramMode == gpu::EdramMode::DepthOnly)
     {
         if (!BeginFrame()) { Skip("no command buffer"); return; }
+        const bool traced = TracingClears(1);
+        if (traced) TraceRectangles(r, call, vertex->translation, "depth-only clear");
         ClearAliasedDepth(depthInfo.BaseTile());
         // What the rectangle leaves in the tiles, for a colour surface that
         // lives in them (ClearAliasedColour). The depth is the rectangle's
@@ -740,16 +952,26 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
             }
             if (viewportControl.ZScale()) z *= std::bit_cast<float>(r[gpu::PA_CL_VPORT_XSCALE + 4]);
             if (viewportControl.ZOffset()) z += std::bit_cast<float>(r[gpu::PA_CL_VPORT_XSCALE + 5]);
-            // A tile is 80 samples by 16; 2x doubles the rows, 4x the columns too.
-            const uint32_t across = surface.Pitch() << (surface.MsaaSamples() == 2 ? 1 : 0);
-            const uint32_t tilesPerRow = (across + 79) / 80;
-            if (left <= 0.0f && top <= 0.0f && right >= float(surface.Pitch()) &&
-                bottom > 0.0f && bottom <= 8192.0f)
+            // A tile is 80 samples by 16; 2x doubles the rows, 4x the columns too. The
+            // rectangle is from the surface's first sample; how far it reaches is the
+            // part of a colour image there it clears (D3D's Clear of a surface that is
+            // not a whole number of tiles covers the whole ones so).
+            const uint32_t wide = surface.MsaaSamples() == 2 ? 1 : 0, tall = surface.MsaaSamples() ? 1 : 0;
+            const uint32_t tilesPerRow = ((surface.Pitch() << wide) + 79) / 80;
+            if (left <= 0.0f && top <= 0.0f && right > 0.0f && bottom > 0.0f && bottom <= 8192.0f)
             {
-                const uint32_t down = uint32_t(bottom) << (surface.MsaaSamples() ? 1 : 0);
+                const uint32_t across = uint32_t(std::min(right, float(surface.Pitch()))) << wide;
+                const uint32_t down = uint32_t(bottom) << tall;
                 const uint32_t depth = uint32_t(std::lround(double(std::clamp(z, 0.0f, 1.0f)) * 0xFFFFFF));
-                ClearAliasedColour(depthInfo.BaseTile(), tilesPerRow, down / 16,
-                                   depth << 8 | stencil.Reference());
+                const AliasedClears cleared =
+                    ClearAliasedColour(depthInfo.BaseTile(), tilesPerRow, across, down,
+                                       right >= float(surface.Pitch()), depth << 8 | stencil.Reference());
+                g.coloursClearedWhole += cleared.whole;
+                g.coloursClearedAnew += cleared.anew;
+                g.coloursClearedInPart += cleared.part;
+                if (traced)
+                    LOGK("clear:   %08X over %ux%u samples: %u colour image(s) there cleared whole, %u in part",
+                         depth << 8 | stencil.Reference(), across, down, cleared.whole, cleared.part);
             }
         }
         Skip("EDRAM depth clear");
@@ -771,40 +993,54 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
     // over exactly the columns it names on the hardware. That surface is the
     // one with the *lowest* sample count: the idiom doubles the count to halve
     // the pitch.
+    //
+    // Unless the half before it says otherwise. The pair is two consecutive
+    // draws, the columns left over first, and those name the surface the
+    // title is clearing: World at War's scene is 2x at tile 0 with pitch 1040,
+    // where its shadow maps' 1x surface of the same pitch also is, and the
+    // wide half of the scene's clear went into the shadow maps' (a rendering
+    // instance a frame over a surface nothing reads, with a depth image made
+    // for it alone) while the scene's own was cleared over its last
+    // sixty-four columns. The wide half goes where the half before it went.
     uint32_t usePitch = surface.Pitch();
     uint32_t useSamples = surface.MsaaSamples();
-    if (clearRectangles)
+    uint32_t lowestPitch = usePitch, lowestSamples = useSamples;
+    bool paired = false;
+    if (clearRectangles && g.clearHalf.draw == g.draws)
     {
-        const uint32_t row = surface.Pitch() << surface.MsaaSamples();
-        const uint32_t format = uint32_t(ColourFormatFor(colour.Format()));
-        // A surface with one sample a pixel is described at 4x too, at half
-        // its pitch: 4x doubles the columns as well as the rows. A title's
-        // split screen clears the surface its half-size effects are drawn
-        // into so (pitch 560 at 1x, 280 at 4x); left to an image of its
-        // own, the clear never reached the surface, and each view was what
-        // the effects of every frame so far had added up to: white.
-        const auto sameRow = [&](const TargetKey& key) {
-            return (key.pitch << key.samples) == row ||
-                   (key.samples == 0 && surface.MsaaSamples() == 2 && key.pitch == surface.Pitch() * 2);
-        };
-        for (const auto& [key, target] : g.targets)
-            if (!key.depth && key.baseTile == colour.BaseTile() && key.format == format &&
-                key.samples < useSamples && sameRow(key) &&
-                key.scale == PassScale(r[gpu::RB_DEPTH_INFO], key.samples))
-            {
-                if (key.samples == 0 && (key.pitch << key.samples) != row)
-                {
-                    static bool said = false;
-                    if (!said)
-                    {
-                        said = true;
-                        LOGI("renderer: a 4x clear of pitch %u at tile %u is drawn into the 1x surface of"
-                             " pitch %u there", surface.Pitch(), colour.BaseTile(), key.pitch);
-                    }
-                }
-                usePitch = key.pitch;
-                useSamples = key.samples;
-            }
+        // Made again in the next slot (Draw): where it was going.
+        usePitch = g.clearHalf.usedPitch;
+        useSamples = g.clearHalf.usedSamples;
+    }
+    else if (clearRectangles)
+    {
+        const ClearedSurface into = SurfaceOfClear(r, g.clearHalf, g.draws);
+        usePitch = into.pitch;
+        useSamples = into.samples;
+        lowestPitch = into.lowestPitch;
+        lowestSamples = into.lowestSamples;
+        paired = into.paired;
+        if (paired)
+        {
+            g.clearsPaired++;
+            if (usePitch != lowestPitch || useSamples != lowestSamples) g.clearsPairedElsewhere++;
+        }
+    }
+
+    // MW2_TRACE_CLEARS=1: what each clearing rectangle names and where it goes; =2: every
+    // rectangle list in window coordinates (the strips D3D's Clear draws round the tiles it
+    // clears whole are such, in colour).
+    if (clearRectangles ? TracingClears(1)
+                        : call.primitive == 8 && !viewportControl.XScale() && !viewportControl.YScale() &&
+                          TracingClears(2))
+    {
+        TraceRectangles(r, call, vertex->translation, clearRectangles ? "colour+depth clear" : "rectangles");
+        if (clearRectangles && paired && (usePitch != lowestPitch || useSamples != lowestSamples))
+            LOGK("clear:   drawn into pitch %u %ux, where the half before it went (the lowest sample count's"
+                 " surface of the row: pitch %u %ux)", usePitch, 1u << useSamples, lowestPitch, 1u << lowestSamples);
+        else if (clearRectangles)
+            LOGK("clear:   drawn into pitch %u %ux%s", usePitch, 1u << useSamples,
+                 paired ? ", where the half before it went" : "");
     }
 
     // A surface has a pitch but no height: how tall it is only shows in the region
@@ -974,10 +1210,14 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
     // fetch constants after rewriting, the vertices they name, and the first
     // float constants. A sprite the title projects on the CPU carries its clip
     // positions in the vertex data itself, so "why is this quad a fifth of the
-    // screen" is answered here, without a capture.
+    // screen" is answered here, without a capture. MW2_TRACE_SHADER_CONSTANTS=1
+    // adds every other float constant either program reads (`c` the vertex
+    // window's, `p` the pixel window's); MW2_TRACE_SHADER_VERTS_MAX=<n> is how
+    // many draws are told (24).
     const bool named = diag::kOn && TracedShaders().Names(call.vertexHash, call.pixelHash);
     if (named) g.vertsMatched++;
-    if (named && DiagnoseHere() && g.vertsTraced < 24)
+    static const uint64_t tracedMost = diag::kOn ? diag::Number("MW2_TRACE_SHADER_VERTS_MAX", 24) : 0;
+    if (named && DiagnoseHere() && g.vertsTraced < tracedMost)
     {
         g.vertsTraced++;
         const auto viewportTerm = [&](uint32_t i) {
@@ -1004,6 +1244,18 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
         for (uint32_t row = 0; row < 8; row++)
             LOGK("verts:   c%-2u %9.4f %9.4f %9.4f %9.4f", row,
                  c[row * 4], c[row * 4 + 1], c[row * 4 + 2], c[row * 4 + 3]);
+        if (diag::Flag("MW2_TRACE_SHADER_CONSTANTS"))
+        {
+            const auto rows = [&](const char* letter, const float* values, uint32_t from, uint32_t to) {
+                for (uint32_t row = from; row < to; row++)
+                    LOGK("verts:   %s%-3u %.9g %.9g %.9g %.9g", letter, row, double(values[row * 4]),
+                         double(values[row * 4 + 1]), double(values[row * 4 + 2]), double(values[row * 4 + 3]));
+            };
+            rows("c", c, 8, std::min(vertex->translation.constantsRead, 256u - window));
+            const uint32_t pixelWindow = std::min(gpu::ConstantWindow{ r[gpu::SQ_PS_CONST] }.Base(), 256u);
+            rows("p", reinterpret_cast<const float*>(&r.values[gpu::kConstantBaseAlu + pixelWindow * 4]), 0,
+                 std::min(pixel->translation.constantsRead, 512u - pixelWindow));
+        }
         const uint32_t* fetch = reinterpret_cast<const uint32_t*>(ArenaAt(constants.fetch));
         for (uint32_t slot = 0; slot < 96; slot++)
         {
@@ -1051,31 +1303,53 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
         { Skip("the shader asked to be skipped"); return; }
     }
 
-    PipelineKey key;
-    key.vertexShader = call.vertexHash;
-    key.pixelShader = depthOnly ? NoPixelHash() : pixelName;
-    key.colourFormat = uint32_t(colourTarget->format);
-    key.depthFormat = uint32_t(depthTarget->format);
-    key.topology = uint32_t(topology);
-    // A shader writing nothing and a depth test rejecting everything leave the
-    // same surface behind; MW2_NO_DEPTH_TEST tells them apart in one run.
-    static const bool noDepth = diag::Flag("MW2_NO_DEPTH_TEST");
+    // A rectangle list in window coordinates drawn with the title's clipping off
+    // (PA_CL_CLIP_CNTL) is drawn with its vertex program's depth clamped into the clip
+    // volume (bindings::UnclippedProgram): the console clips nothing then and clamps the
+    // depth to the viewport's range, and here a depth outside it takes the rectangle
+    // with it. D3D's Clear is such: the strips it draws in colour round the tiles it
+    // clears whole are at a depth a rounding below nought.
+    uint64_t vertexName = call.vertexHash;
+    if (DrawnUnclipped(r, call.primitive))
+    {
+        const uint64_t name = bindings::UnclippedProgram(call.vertexHash);
+        if (const Shader* unclipped = ShaderFor(shader::Type::Vertex, name, call.vertexCode, call.vertexWords))
+        {
+            vertex = unclipped;
+            vertexName = name;
+        }
+        g.unclippedRectangles++;
+        if constexpr (diag::kOn)
+        {
+            // Those the clamp changes: a corner's depth outside 0..1, read as D3D's
+            // Clear lays a vertex out (the position first).
+            const uint32_t slot = uint32_t(std::countr_zero(vertex->translation.vertexFetchPairs[0]));
+            const uint32_t stride = slot < 32 ? vertex->translation.vertexFetchStride[slot] : 0;
+            const uint32_t* fetch = &r.values[gpu::kConstantBaseFetch + (slot & 31) * 2];
+            const uint32_t va = stride >= 3 && (fetch[0] & 3) == 3 ? kernel::FromPhysical(fetch[0] & ~3u) : 0;
+            bool outside = false;
+            for (uint32_t corner = 0; va && !call.indexed && corner < call.indexCount &&
+                                      ((fetch[1] >> 2) & 0xFFFFFF) >= (corner + 1) * stride; corner++)
+            {
+                uint32_t word;
+                std::memcpy(&word, guest::Base() + va + (corner * stride + 2) * 4, sizeof word);
+                const float z = std::bit_cast<float>(__builtin_bswap32(word));
+                outside |= !(z >= 0.0f && z <= 1.0f);
+            }
+            if (outside) g.unclippedOutside++;
+        }
+    }
+    if (vertex->translation.unwrittenActs || pixel->translation.unwrittenActs) g.unwrittenActDraws++;
+
+    // Named as a draw foreseen is (NameOf), from the targets it is drawn into.
+    const Named pipelineName = NameOf(r, vertexName, pixelName, depthOnly, colourTarget->format,
+                                      depthTarget->format, colourTarget->samples, topology);
+    const PipelineKey& key = pipelineName.key;
     // The depth and stencil tests and the culling are set per draw (below),
     // not built into the pipeline.
-    const uint32_t depthControl = noDepth ? 0 : r[gpu::RB_DEPTHCONTROL];
-    const uint32_t modeCntl = r[gpu::PA_SU_SC_MODE_CNTL];
-    // One colour target, so four bits of the mask; and with none of them
-    // set the blend says nothing, so such a draw's pipeline is made with
-    // one blend (the title's prepass shaders came with two).
-    key.colourMask = depthOnly ? 0 : r[gpu::RB_COLOR_MASK] & 0xF;
-    const bool noColour = DepthOnlyPipelines() && !key.colourMask;
-    key.blendControl = noColour ? kPassThroughBlend : r[gpu::RB_BLENDCONTROL0];
-    key.samples = colourTarget->samples;
-    if (vk::pipeline::LegacyMode())
-    {
-        key.depthControl = depthControl;
-        key.modeCntl = modeCntl;
-    }
+    const uint32_t depthControl = pipelineName.depthControl;
+    const uint32_t modeCntl = pipelineName.modeCntl;
+    const bool noColour = pipelineName.noColour;
     gpu::detail::SetCurrentDrawStage("Draw_EnsurePipeline");
     bool newPipeline = false;
     VkPipeline built = VK_NULL_HANDLE;
@@ -1125,6 +1399,15 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
                 uint64_t(key.depthControl) | uint64_t(key.modeCntl) << 32 };
             for (const uint64_t word : words) drawnId = (drawnId ^ word) * 0x9E3779B97F4A7C15ull;
         }
+        if (g.missShare)
+        {
+            if (g.missBudget.frame != g.frames)
+            {
+                g.missBudget = { g.frames, 0, 0 };
+                EndMissNotice();
+            }
+            g.missBudget.seen++;
+        }
         bool compiling = false;
         {
             Stopwatch watch(g.pipelineNanoseconds);
@@ -1132,6 +1415,21 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
         }
         if (compiling)
         {
+            // A pipeline the look-ahead has not named (State::lookAhead): the
+            // stream is read on from this draw, and what the draws after it
+            // will ask for is built while this one is skipped or waited for.
+            if (g.lookAhead && g.ahead.seen.insert(key).second)
+            {
+                g.ahead.unforeseen++;
+                TraceUnforeseen(key, pixelName != call.pixelHash);
+                // The reading begins at the draw after this one, which is the
+                // wide half of a clearing pair where this is its other half:
+                // the reading is given this draw's half, at this draw's place
+                // in its own order (SurfaceOfClear).
+                g.ahead.clearHalf = g.clearHalf;
+                g.ahead.clearHalf.draw = g.ahead.passed - (g.draws - g.clearHalf.draw);
+                gpu::detail::LookAhead(true);
+            }
             // Only now is the frame before looked into: a draw with a
             // stand-in does not wait for its own pipeline, any other may.
             const State::Drawn* const before = object ? DrawnBefore(drawnId) : nullptr;
@@ -1146,6 +1444,32 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
             {
                 Stopwatch watch(g.pipelineNanoseconds);
                 built = PipelineWhenReady(key, depthControl, modeCntl, true, compiling);
+            }
+            // A Mali's frame that has skipped its share of what it draws
+            // (miss_budget.h) stands still for this pipeline, asked for before
+            // the others: a level's first frames miss most of their draws and
+            // are grey where the skipped ones would have drawn, and a frame
+            // that misses a few in play is not. One that does not come in
+            // time is skipped, and waited for no more.
+            if (compiling && !standIn && g.missShare)
+            {
+                State::MissBudget& budget = g.missBudget;
+                if (vk::miss_budget::MaySkip(g.missShare, budget.seen, budget.missed, object, g.missUiWaits))
+                {
+                    budget.missed++;
+                    g.missSkipped++;
+                }
+                else
+                {
+                    VkPipeline arrived = VK_NULL_HANDLE;
+                    if (WaitForMissedPipeline(key, depthControl, modeCntl, arrived))
+                    {
+                        built = arrived;
+                        compiling = false;
+                    }
+                    else
+                        budget.missed++;
+                }
             }
             if (compiling && onScreen && g.awaited.onScreen.insert(key).second)
                 LOGI("renderer: %016llX/%016llX is new for an object on screen: %s%s",
@@ -1332,15 +1656,19 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
     // for which D3D9 loads nothing, and the draws run under whatever shader the
     // command stream loaded last.
     {
-        const bool pixelShaderRuns = edramMode != gpu::EdramMode::DepthOnly;
-        const gpu::ColorControl control{ r[gpu::RB_COLORCONTROL] };
+        const uint32_t alphaFunction = AlphaFunction(r, edramMode);
         // Two to the power of the target's exponent bias, built by moving the
         // exponent of 1.0f rather than by calling powf on the draw path.
         const int32_t bias = std::clamp(colour.ExpBias(), -31, 31);
         const float scale = std::bit_cast<float>(uint32_t(0x3F800000) + (bias << 23));
         const bool gammaTarget = colour.Format() == 1;
+        // MW2_TEST_MASKED_TEST_LOST=1, in a build with diagnostics: a draw with every
+        // colour channel masked passes the alpha test everywhere, which is what a
+        // driver that writes such a draw's depth without its pixel shader's discard
+        // leaves behind (mw2-recomp #2): to see that picture on a device that tests.
+        static const bool maskedTestLost = diag::Flag("MW2_TEST_MASKED_TEST_LOST");
         struct { uint32_t function; float reference; float scale; uint32_t gamma; } test{
-            (control.AlphaTest() && pixelShaderRuns) ? control.AlphaFunc() : 7u,
+            maskedTestLost && !(r[gpu::RB_COLOR_MASK] & 0xF) ? 7u : alphaFunction,
             std::bit_cast<float>(r[gpu::RB_ALPHA_REF]),
             scale,
             gammaTarget ? 1u : 0u };
@@ -1376,11 +1704,11 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
             std::chrono::steady_clock::now() - stateFrom).count());
 
     Stopwatch record(g.recordNanoseconds);
-    if (bound.pipeline != built)
+    // On a Mali the draw that binds it sets the tests again (bind_state.h).
+    if (vk::bind_state::Bind(bound, built, g.stateAfterBind))
     {
         op.set |= DrawOp::kPipeline;
         op.pipeline = built;
-        bound.pipeline = built;
     }
 
     // The title's pixels up to here, the images' from here: the part of the
@@ -1636,6 +1964,109 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
         if (g.watchedShaders[watched].hash == call.pixelHash) g.watchedShaders[watched].recorded++;
     g.segmentDraws = true;
     gpu::detail::SetCurrentDrawStage("idle");
+}
+
+// The pipeline DrawInSlot would ask for, were this draw made with the
+// registers as `r` holds them: named as it names it (NameOf), from the
+// registers alone. No target is made or looked up -- a surface's format and
+// sample count are what its registers say -- no pass begun, nothing written
+// into the frame. A draw DrawInSlot would not ask for one for is passed over
+// where the registers show it (an EDRAM clear, a primitive not drawn, a draw
+// that writes no colour or links libraries, whose pipelines are made at the
+// draw); one it skips for what only the frame knows (an empty scissor, a full
+// arena, a clear drawn into another surface of its row) is named all the
+// same, and costs a pipeline built that nothing draws with. The wide half of
+// a clearing pair is named with the surface of the half before it, as
+// DrawInSlot draws it into that one: the half foreseen before it, or the one
+// the consumer drew where the reading began between the two
+// (State::Ahead::clearHalf).
+void vk::renderer::Foresee(const gpu::RegisterFile& r, const DrawCall& call)
+{
+    using namespace detail;
+    if (!g.device || !g.lookAhead) return;
+    State::Ahead& ahead = g.ahead;
+    // Every draw the reading passes has a place in its order, drawn or not,
+    // as every draw the consumer makes has one in State::draws: the two
+    // halves of a clearing pair are next to each other in it.
+    ahead.passed++;
+    const VkPrimitiveTopology topology = TopologyFor(call.primitive);
+    if (topology == VK_PRIMITIVE_TOPOLOGY_MAX_ENUM) return;
+
+    ahead.draws++;
+    // The EDRAM clear's rectangles are answered with clears; a clearing
+    // rectangle of colour and depth is drawn into the surface of its row that
+    // is there, or where the half foreseen before it would go, at that
+    // surface's sample count.
+    const gpu::DepthControl depthState{ r[gpu::RB_DEPTHCONTROL] };
+    const gpu::ViewportControl viewportControl{ r[gpu::PA_CL_VTE_CNTL] };
+    const bool clearRectangles = call.primitive == 8 && depthState.ZWrite() && depthState.ZFunc() == 7 &&
+                                 !viewportControl.XScale() && !viewportControl.YScale();
+    // What a name is made of: the same as the last draw foreseen had is the
+    // same pipeline, and a frame's draws come in runs of one. Not a clearing
+    // rectangle, which is also the half the one after it may go by.
+    const uint32_t state[std::size(ahead.lastState)] = {
+        r[gpu::RB_SURFACE_INFO], r[gpu::RB_COLOR_INFO], r[gpu::RB_DEPTH_INFO], r[gpu::RB_MODECONTROL],
+        r[gpu::RB_COLOR_MASK], r[gpu::RB_BLENDCONTROL0], r[gpu::RB_COLORCONTROL], r[gpu::RB_DEPTHCONTROL],
+        r[gpu::PA_SU_SC_MODE_CNTL], r[gpu::PA_CL_VTE_CNTL], r[gpu::PA_CL_CLIP_CNTL] & 0x10000, call.primitive };
+    if (!clearRectangles && ahead.lastValid && ahead.lastVertex == call.vertexHash &&
+        ahead.lastPixel == call.pixelHash && !std::memcmp(state, ahead.lastState, sizeof state))
+        return;
+    ahead.lastVertex = call.vertexHash;
+    ahead.lastPixel = call.pixelHash;
+    std::memcpy(ahead.lastState, state, sizeof state);
+    ahead.lastValid = true;
+
+    const Shader* vertex = ShaderFor(shader::Type::Vertex, call.vertexHash, call.vertexCode, call.vertexWords);
+    const Shader* pixel = ShaderFor(shader::Type::Pixel, call.pixelHash, call.pixelCode, call.pixelWords);
+    if (!vertex || !pixel) return;
+    // The vertex program the draw is made with, as DrawInSlot chooses it.
+    uint64_t vertexName = call.vertexHash;
+    if (DrawnUnclipped(r, call.primitive))
+    {
+        const uint64_t name = bindings::UnclippedProgram(call.vertexHash);
+        if (const Shader* unclipped = ShaderFor(shader::Type::Vertex, name, call.vertexCode, call.vertexWords))
+        {
+            vertex = unclipped;
+            vertexName = name;
+        }
+    }
+    // The pixel program the draw is made with, as DrawInSlot chooses it.
+    uint64_t pixelName = call.pixelHash;
+    if (pixel->readBack)
+    {
+        const uint64_t name = bindings::ReadBackProgram(call.pixelHash, pixel->readBack);
+        if (const Shader* undoes = ShaderFor(shader::Type::Pixel, name, call.pixelCode, call.pixelWords))
+        {
+            pixel = undoes;
+            pixelName = name;
+        }
+    }
+    const gpu::EdramMode edramMode = gpu::EdramMode(r[gpu::RB_MODECONTROL] & 7);
+    if (g.untestedPrograms && !pixel->translation.kills && AlphaFunction(r, edramMode) == 7)
+    {
+        const uint64_t name = bindings::UntestedProgram(pixelName);
+        if (const Shader* plain = ShaderFor(shader::Type::Pixel, name, call.pixelCode, call.pixelWords))
+        {
+            pixel = plain;
+            pixelName = name;
+        }
+    }
+
+    const gpu::SurfaceInfo surface{ r[gpu::RB_SURFACE_INFO] };
+    if (!surface.Pitch()) return;
+    const bool depthOnly = DepthOnlyPipelines() && WritesNoColour(r, edramMode, pixel->translation);
+    if (clearRectangles && edramMode == gpu::EdramMode::DepthOnly) return;
+    const VkFormat colourFormat = ColourFormatFor(gpu::ColorInfo{ r[gpu::RB_COLOR_INFO] }.Format());
+    if (colourFormat == VK_FORMAT_UNDEFINED) return;
+    const uint32_t samples = clearRectangles ? SurfaceOfClear(r, ahead.clearHalf, ahead.passed).samples
+                                             : surface.MsaaSamples();
+
+    const Named named = NameOf(r, vertexName, pixelName, depthOnly, colourFormat, g.depthFormat,
+                               HostSamples(samples), topology);
+    // The pipelines the consumer makes at the draw are not asked of the workers.
+    if (!AsyncPipelines() || named.noColour || (vertex->library && pixel->library)) return;
+    if (!ahead.seen.insert(named.key).second) return;
+    AskAhead(named.key, named.depthControl, named.modeCntl);
 }
 
 void vk::renderer::Draw(const gpu::RegisterFile& r, const DrawCall& call)

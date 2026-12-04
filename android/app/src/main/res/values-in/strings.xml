@@ -113,8 +113,13 @@
     <string name="dlc_check_incomplete">%1$s tidak lengkap: salin lagi dari konsol Anda.</string>
     <string name="dlc_check_other_game">%1$s untuk game lain (%2$s), bukan game ini.</string>
     <string name="dlc_check_other_kind">%1$s bukan map pack atau title update untuk game ini.</string>
+    <string name="dlc_check_wrong_update">%1$s adalah title update %2$d, tetapi aplikasi ini memerlukan title update %3$d (file bernama %4$s).</string>
+    <string name="dlc_check_unneeded_update">%1$s adalah title update. Game ini tidak memerlukannya: game ini memakai disk apa adanya, jadi jangan sertakan update itu.</string>
     <string name="dlc_check_not_a_package">%1$s bukan paket dari hard disk konsol.</string>
     <string name="dlc_check_twice">%1$s ada dua kali; salinan yang lebih baru yang dipakai.</string>
+    <string name="dlc_unusable">%1$s tercantum di daftar, tetapi tidak dapat dipakai: %2$s. Salin lagi dari konsol Anda.</string>
+    <string name="dlc_unusable_table">tabel filenya tidak dapat dibaca</string>
+    <string name="dlc_unusable_file">%1$s berakhir melewati akhir paket</string>
     <string name="aw_install_disc_needed">Disk game sudah disiapkan. Sekarang pilih image disk kedua, yaitu disk instalasi: game juga memerlukan file-filenya.</string>
     <string name="aw_game_disc_needed">Disk instalasi sudah disiapkan. Sekarang pilih image disk game.</string>
     <string name="install_failed">Instalasi tidak selesai:\n%1$s</string>
@@ -221,6 +226,8 @@
     <string name="sun_shadows_hint">Bayangan dari matahari memakan seperlima frame atau lebih. Otomatis menampilkannya jika setengah menit bermain mempertahankan frame rate dengan ruang lebih; Aktif mempertahankannya dengan frame rate lebih rendah; Nonaktif tidak pernah menggambarnya.</string>
     <string name="small_gpu">Mode chip grafis kecil: %1$s</string>
     <string name="small_gpu_hint">Untuk ponsel dan perangkat genggam dengan chip grafis kecil. Game menggambar gambar yang lebih kecil, termasuk menu dan HUD-nya, lalu layar memperbesarnya: lebih lembut dan lebih cepat. Auto menyalakannya pada chip Mali dengan satu atau dua inti. Berlaku saat game dimulai berikutnya.</string>
+    <string name="picture_shape">Bentuk gambar: %1$s</string>
+    <string name="picture_shape_hint">16:9 adalah gambar konsol. 4:3 adalah mode 4:3 bawaan game: menu, HUD, dan bidang pandangnya ditata untuk layar 4:3, dan gambar ditampilkan di antara bilah hitam di sisi kiri dan kanan (diregangkan sampai tepi jika Penuhi layar menyala). Berlaku saat game dimulai berikutnya.</string>
     <string name="depth_of_field">Kedalaman bidang: %1$s</string>
     <string name="depth_of_field_hint">Efek buram game untuk apa yang di luar fokus, misalnya yang dekat denganmu saat membidik lewat teropong. Nonaktif menghilangkannya: satu sampai dua milidetik waktu chip grafis per frame saat adegan memakainya, dan gambar yang lebih tajam.</string>
     <string name="menu_depth_of_field">Kedalaman bidang</string>
@@ -407,6 +414,11 @@
     <string name="menu">Menu</string>
     <string name="resume">Lanjutkan</string>
     <string name="edit_controls">Ubah kontrol</string>
+    <string name="menu_button">Tombol Menu</string>
+    <string name="menu_button_shown">Tampil</string>
+    <string name="menu_button_hidden">Tersembunyi</string>
+    <string name="menu_button_hint">Nonaktif menyembunyikan tombol Menu di kanan atas game. Untuk membuka menu saat itu, tekan ◀◀ dan ▶ bersamaan di layar, Select dan Start bersamaan di controller, atau gunakan Kembali.</string>
+    <string name="menu_hidden_notice">Menu disembunyikan. Untuk membukanya, tekan ◀◀ dan ▶ bersamaan (Select + Start di controller) atau gunakan Kembali.</string>
     <string name="edit_controls_short">Ubah</string>
     <string name="menu_graphics">Grafis</string>
     <string name="menu_gamepad">Kontroler fisik</string>
@@ -466,6 +478,9 @@
     <string name="picture_wrong_title">Apakah gambarnya salah?</string>
     <string name="picture_noise">Game berjalan, tetapi sudah 20 detik gambarnya tampak seperti noise.</string>
     <string name="picture_flat">Game berjalan, tetapi sudah semenit layar hanya satu warna.</string>
+    <string name="title_stopped_title">Game berhenti</string>
+    <string name="title_stopped_message">Game berhenti saat dimulai: sudah semenit layar hanya satu warna, dan game itu sendiri tidak bergerak maju selama %1$d detik. Ini bukan karena driver grafis, dan driver lain tidak akan membantu.\n\nMulai game lagi. Jika berhenti lagi, kirim log-nya.\n\nBagikan log mengirim semua yang dibutuhkan laporan bug.</string>
+    <string name="title_stopped_restart">Mulai lagi</string>
     <string name="picture_fine">Gambarnya baik-baik saja</string>
     <string name="driver_share_label">Impor sebagai driver grafis</string>
     <string name="import_driver_link">Impor dari tautan</string>
@@ -481,6 +496,7 @@
     <string name="driver_testing">Menguji %1$s\u2026</string>
     <string name="driver_test_passed">%1$s lulus uji di ponsel ini dan sedang digunakan.</string>
     <string name="driver_test_failed">Driver ini gagal uji di ponsel ini dan tidak dipilih:\n\n%1$s</string>
+    <string name="driver_test_no_verdict">Uji driver ini tidak selesai di ponsel ini, yang tidak menunjukkan apa pun tentang driver tersebut, dan driver tidak dipilih:\n\n%1$s\n\nUji lagi, atau tetap gunakan.</string>
     <string name="driver_use_anyway">Tetap gunakan</string>
     <string name="driver_status_good">Menjalankan game di ponsel ini</string>
     <string name="driver_status_ok">Lulus uji di ponsel ini</string>
@@ -557,6 +573,7 @@
     <string name="build_name_multiplayer">multiplayer</string>
     <string name="build_name_update">multiplayer dengan title update Anda</string>
     <string name="build_update_missing">Pembaruan judul sudah tidak ada di folder DLC: tambahkan lagi lewat Tambah DLC.</string>
+    <string name="build_update_hint">Aplikasi ini memerlukan title update %1$d (file bernama %2$s). Jika itu yang Anda tambahkan, salin lagi dari konsol: file yang rusak atau terpotong gagal dengan cara yang sama.</string>
     <string name="build_step_prepare">Mengekstrak toolchain: %1$d dari %2$d file</string>
     <string name="build_step_toolchain">Mengunduh paket toolchain: %1$d dari %2$d MB</string>
     <string name="build_step_recompile">Mengompilasi ulang %1$s</string>
@@ -639,6 +656,8 @@
     <string name="setup_disc_incomplete">Ini adalah %1$s, tetapi sebagian disk tidak ada (bagian multiplayer). Pilih file .iso lengkap dari disk Anda.</string>
     <string name="setup_disc_version">Ini adalah %1$s, tetapi file eksekusinya versi %2$s dan aplikasi ini mendukung versi %3$s (region, edisi, atau cetakan disk lain). Pilih image disk yang didukung.</string>
     <string name="setup_disc_version_found">Ini adalah %1$s, tetapi file eksekusinya versi %2$s, yang tidak didukung aplikasi ini (region, edisi, atau cetakan disk lain).</string>
+    <string name="setup_disc_version_newer">Ini adalah %1$s, tetapi file eksekusinya versi %2$s, build yang lebih baru daripada versi %3$s yang didukung aplikasi ini. Itu pressing yang lebih baru atau rilis ulang dari disk, atau image yang sudah menyertakan title update. Aplikasi hanya menerima rilis %4$s yang menjadi dasarnya, sebagaimana di-press. Pilih image disk itu.</string>
+    <string name="setup_disc_version_older">Ini adalah %1$s, tetapi file eksekusinya versi %2$s, build yang lebih lama daripada versi %3$s yang didukung aplikasi ini (pressing awal). Aplikasi hanya menerima rilis %4$s yang menjadi dasarnya. Pilih image disk itu.</string>
     <string name="setup_disc_altered">Ini adalah %1$s, tetapi %2$s di dalamnya bukan milik disk: file diubah atau rusak saat image dibuat. Buat ulang file .iso dari disk Anda.</string>
     <string name="setup_disc_permission">Android tidak lagi mengizinkan aplikasi ini membaca %1$s: izin untuk membacanya telah dicabut. Pilih lagi file .iso-nya.</string>
     <string name="setup_disc_unreadable">%1$s tidak bisa dibaca sampai akhir (%2$s). File mungkin rusak, atau kartu atau drive tempatnya berada bermasalah. Pilih lagi, atau salin dulu ke penyimpanan internal ponsel.</string>
@@ -659,6 +678,8 @@
     <string name="disc_check_hashing">Membandingkan file .iso Anda dengan disk yang didukung: %1$d%%</string>
     <string name="disc_check_same">File .iso Anda identik dengan disk yang didukung (SHA-256 diperiksa).</string>
     <string name="disc_check_differs">File .iso Anda berukuran sama dengan disk yang didukung, tetapi isinya berbeda (SHA-256): mungkin rusak, atau image dari cetakan disk lain. Jika game berhenti dengan galat baca disk, buat ulang file .iso dari disk Anda sendiri.</string>
+    <string name="wrong_disc_lead">Ini bukan disk yang didukung (%1$s). Gunakan salinan Anda dari rilis itu.</string>
+    <string name="wrong_disc_checking">Penyiapan masih membandingkan file .iso Anda dengan disk yang didukung (%1$s), jadi belum bisa memastikan apakah itu penyebabnya.</string>
     <string name="setup_build_heading">Build game</string>
     <string name="setup_build_heading_update">Build game lagi</string>
     <string name="setup_build_sentence">Aplikasi sekarang mem-build %1$s dari disk Anda, langsung di perangkat ini. Kampanye dan multiplayer sudah termasuk. Biasanya butuh 3 sampai 15 menit. Jika Android menanyakan notifikasi, izinkan: notifikasi menunjukkan progres build.</string>
@@ -684,6 +705,13 @@
     <string name="setup_build_download">Alat build tidak dapat diunduh. Periksa koneksi internet Anda, lalu ketuk Coba lagi.</string>
     <string name="setup_build_tools_refused">Alat build belum terpasang. Ketuk Coba lagi. Saat Android meminta, ketuk Pengaturan dan aktifkan Izinkan dari sumber ini jika diminta, kembali ke sini, lalu ketuk Pasang.</string>
     <string name="setup_retry">COBA LAGI</string>
+    <string name="tools_stuck_title">Alat build belum terpasang</string>
+    <string name="tools_stuck_failed">Android tidak memasang alat build (%1$s). Di sebagian ponsel, pertanyaan pemasangannya tidak pernah muncul atau tidak bisa dijawab. Tidak ada masalah pada disc atau file Anda.</string>
+    <string name="tools_stuck_unanswered">Pertanyaan Android tentang pemasangan alat build sudah cukup lama menunggu jawaban Anda. Di sebagian ponsel pertanyaan itu tidak pernah muncul atau tidak bisa dijawab. Tidak ada masalah pada disc atau file Anda.</string>
+    <string name="tools_try_again">COBA LAGI</string>
+    <string name="tools_open_install_settings">Buka pengaturan pemasangan</string>
+    <string name="tools_install_by_hand">Pasang manual</string>
+    <string name="tools_by_hand_steps">1. Ketuk Pasang manual: browser Anda mengunduh recomp-toolchain.apk.\n2. Buka file yang diunduh dan ketuk Pasang, lalu kembali ke sini: proses build berlanjut sendiri.</string>
     <string name="setup_share_log">Bagikan log</string>
     <string name="build_notice_title">Membangun game</string>
     <string name="build_done_notice">Game sudah di-build. Ketuk untuk main.</string>
@@ -745,7 +773,8 @@
     <string name="hud_lan">Pemain terdeteksi di jaringan lokal: %1$d</string>
     <string name="console_title">Perintah konsol</string>
     <string name="console_run">Jalankan</string>
-    <string name="console_hint">mis. god, give all, cg_fov 85, cg_drawFPS 1…</string>
+    <string name="console_hint">mis. god, give all, cg_fov 85…</string>
+    <string name="console_hint_no_cheats">mis. cg_fov 85…</string>
     <string name="console_fov_wide">Pandangan lebar (85°)</string>
     <string name="console_fov_default">Pandangan default (65°)</string>
     <string name="console_show_fps">Tampilkan FPS</string>
@@ -772,4 +801,12 @@
     <string name="driver_rescue_keep">Tetap pakai milikku</string>
     <string name="status_disc_not_set">%1$s dimainkan dari file .iso-nya, dan belum ada yang diatur: folder game hanya berisi file executable, dan file .iso tidak ditemukan di tempat semula maupun di Download. Pilih lagi; simpanan game kamu tetap aman.</string>
     <string name="choose_disc_image">Pilih file .iso</string>
+    <string name="notice_preparing_graphics">Menyiapkan grafik untuk level ini (hanya pada kunjungan pertama)…</string>
+    <string name="driver_gate_title">Driver grafis ponsel ini belum bisa menjalankan game</string>
+    <string name="driver_gate_message">Aplikasi menggambar gambar uji kecil dengan driver grafis ponsel ini dan hasilnya salah (%1$s).\n\nGame kemungkinan besar akan menampilkan layar hitam, atau hanya sebagian gambarnya. Ini masalah driver chip grafis ponsel, bukan kesalahanmu (%2$s).\n\nKetuk Bagikan log dan kirimkan ke kami, supaya game bisa dibuat berjalan di chip ini. Kamu tetap bisa mencoba game apa adanya.</string>
+    <string name="driver_gate_try">Coba saja</string>
+    <string name="driver_checking">Memeriksa driver grafis ponsel ini…</string>
+    <string name="graphics_check_title">Ponsel ini tidak bisa menjalankan game</string>
+    <string name="graphics_check_message">Tidak ada pengaturan atau driver grafis lain yang bisa menambahkan apa yang dibutuhkan renderer game di sini. Game ini membutuhkan Snapdragon 865 atau lebih baik, atau Mali-G57 atau lebih baru.\n\nChip grafis: %1$s\nDriver: %2$s\nTidak ada: %3$s\n\nJika Anda merasa ini keliru, ketuk Lanjutkan saja.</string>
+    <string name="graphics_check_continue">Lanjutkan saja</string>
 </resources>

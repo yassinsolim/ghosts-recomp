@@ -112,6 +112,10 @@ namespace vk::pipeline
     // fragment stage and is not a Mali, or as MW2_PIXEL_RECORDS says. Without
     // it each pixel reads its own.
     bool     SubgroupPixelRecords();
+    // The length of set 1's image array: bindings::kImageCount, or
+    // bindings::kSmallerImageCount where the app's self-test found the
+    // driver draws textures only out of a smaller set (MW2_DRIVER_FORM).
+    uint32_t ImageCount();
     // Whether pixel shaders take their float constants as a uniform block the
     // renderer binds at each draw's own (shader::PixelConstants::Uniform, and
     // set 2's third binding): by default where there are no subgroup pixel
@@ -203,6 +207,10 @@ namespace vk::pipeline
     // Whether the driver is given one creation at a time (a phone's, unless
     // it is Turnip): threads compiling side by side then only wait in turn.
     bool OneCreation();
+    // Whether a first visit's pipelines are built side by side, with the
+    // look-ahead (parallel_pipelines.h): a Mali under driver r41 with
+    // threads to spare, unless MW2_PARALLEL_PIPELINES says otherwise.
+    bool ParallelBuild();
 
     // Creates and destroys a shader module: a stronger check than spirv-val,
     // because it is the compiler that will actually run the shader.

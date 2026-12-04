@@ -10,6 +10,7 @@
 #include "runtime/online/service.h"
 #include "runtime/presence.h"
 #include "runtime/signin.h"
+#include "runtime/achievements.h"
 #include "runtime/kernel/dirty_disc.h"
 #include "runtime/kernel/objects.h"
 
@@ -71,6 +72,7 @@ namespace online
 {
     Service* Get() { return g_haveService ? &g_service : nullptr; }
     bool Live() { return g_live; }
+    uint64_t Account() { return g_first.id; }
     bool Trace() { return false; }
     // No lobby server here: the title-server enumerator lists nothing.
     namespace demonware
@@ -87,6 +89,8 @@ namespace signin
 }
 namespace friends { void Ask() { g_friendsAsked++; } }
 namespace presence { void SetContext(uint32_t, uint32_t, uint32_t) {} }
+// The achievement unlock XamUserWriteAchievements reports to; the store and popup are not under test here.
+namespace achievements { void Earned(uint32_t, uint32_t) {} }
 
 namespace kernel
 {

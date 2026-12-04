@@ -81,6 +81,13 @@
 #define MW2_TITLE_NAME  "AW multiplayer (title update 17)"
 #define T_ENTRY_POINT   0x82145960u          // the XEX header's ENTRY_POINT
 
+// Where the title keeps the handle of the event its job worker on the
+// console's hardware thread 1 holds the database thread with
+// (processor_share.h): what sub_82440708 waits on after its Sleep(0) when
+// the processor it is on is 1. The reset is not a thunk here but inline, in
+// the worker's loop (sub_8227ED18, `if (worker == 2)`) and in sub_82294830.
+#define T_DATA_Processor1Free  0x83B2E6D0u
+
 #define T_Com_Error            82450EF8   // the first eight instructions of the disc's; of the functions that leave by longjmp (821ED5F0) the one with 592 callers
 #define T_Cbuf_AddText         82472B80   // the disc's first twelve instructions, and the same "p<digit> " prefix parse (112, 80, 48, 50, 32)
 #define T_D3D_Present          82119608   // the disc's, instruction for instruction (2096 bytes)
@@ -511,6 +518,25 @@
 #define MW2_TITLE_NAME  "Ghosts multiplayer"
 #define T_ENTRY_POINT   0x826CF8A8u          // the XEX header's ENTRY_POINT
 
+// Where the title keeps the handle of the event its job worker on the
+// console's hardware thread 1 holds the database thread with
+// (processor_share.h): what the database thread's yield, sub_82437600, waits
+// on after its Sleep(0) when the processor it is on is 1. sub_82437718 resets
+// it and sub_82437728 sets it, from the worker's loop (sub_8262AEF8, `if
+// (worker == 2)`), sub_8260F4D8 and sub_826121B8.
+#define T_DATA_Processor1Free  0x835343A4u
+// The Lua menus' garbage collection on a worker (worker command 0x22, which
+// sub_821BADA8 queues from the main thread when it can take the menus'
+// critical section, number 0x2A, without waiting): it enters that critical
+// section and waits for it (sub_821AA700). Where a thread waits for work to
+// be queued: the worker's loop between its release of the hold and its
+// taking it, and any thread that waits for a job of its own. And the yield
+// above, where a thread on hardware thread 1 stops while the hold is taken.
+// All three for MW2_DEBUG_LUI_JOB_HOLD (processor_share.cpp).
+#define T_LUI_WorkerJob        821E8DF8
+#define T_Job_WakeWait         824375A8
+#define T_DB_Yield             82437600
+
 #define T_Com_Error            82427FB0   // 0.996 of the campaign's
 #define T_Cbuf_AddText         82414A80   // the campaign's, 1.00
 #define T_Lua_Error            82172168   // the campaign's, 1.00; 855 callers (its twin sub_821720B0 has 147)
@@ -627,6 +653,16 @@
 #define MW2_TITLE_NAME  "Ghosts campaign"
 #define T_ENTRY_POINT   0x825B6D48u          // the XEX header's ENTRY_POINT
 
+// As the multiplayer's: the handle sub_823CE778 waits on, reset by
+// sub_823CE890 from the worker's loop (sub_8255B810, `if (worker == 2)`),
+// sub_82540598 and sub_82543240; the Lua menus' garbage collection, the
+// multiplayer's sub_821E8DF8 instruction for instruction; the wait for
+// work, called at the same place of the worker's loop; and the yield.
+#define T_DATA_Processor1Free  0x839422F8u
+#define T_LUI_WorkerJob        821B12E0
+#define T_Job_WakeWait         823CE720
+#define T_DB_Yield             823CE778
+
 // the engine
 #define T_Com_Error            823C7F80   // AW's sub_82417C20, 1.00
 #define T_Cbuf_AddText         823BC588   // AW's sub_82408B70, 1.00
@@ -695,6 +731,16 @@
 #define T_AimAssist_UpdateInput 82118E40   // (input, output)
 #define T_DATA_AimAssistStatePtr  0x82794428u
 #define T_AIMASSIST_FOV_SCALE     T_AIM_TURN_RATE_SCALE
+// The part of it that turns the view by the right stick, as Advanced
+// Warfare's (the third thing it calls; (input, output), the stick the pitch
+// axis at +12 of the input and the yaw axis at +24, the angles in the output
+// at +0 and +4, the rate it works up left in the aim assist state at +288 and
+// +292). The opening of Loki asks the player for the right stick in a
+// scripted struggle ("Use RS to aim and RT to fire"), which a finger's angle
+// does not answer (C0131). The multiplayer's executable was not looked at.
+#define T_AimAssist_TurnByStick 82117E78   // (input, output)
+#define T_AIM_INPUT_PITCH_AXIS    12u
+#define T_AIM_INPUT_YAW_AXIS      24u
 
 // Not derived for this title: the code that reads each of these checks for zero.
 #define T_DATA_DeviceTable        0u
@@ -708,6 +754,13 @@
 
 #define MW2_TITLE_NAME  "AW multiplayer"
 #define T_ENTRY_POINT   0x8213A6D0u          // the XEX header's ENTRY_POINT
+
+// Where the title keeps the handle of the event its job worker on the
+// console's hardware thread 1 holds the database thread with
+// (processor_share.h): what sub_82471920 waits on after its Sleep(0) when
+// the processor it is on is 1. The reset is inline, in the worker's loop
+// (sub_8227E230, `if (worker == 2)`) and in sub_82295DB0.
+#define T_DATA_Processor1Free  0x839DB034u
 
 // The campaign's entries below, each found in this executable from the
 // campaign's function: the D3D9 ones match instruction for instruction.
@@ -929,6 +982,20 @@
 
 #define MW2_TITLE_NAME  "AW campaign"
 #define T_ENTRY_POINT   0x8263ED28u          // the XEX header's ENTRY_POINT
+
+// Where the title keeps the handle of the event its job worker on the
+// console's hardware thread 1 holds the database thread with
+// (processor_share.h): what sub_8241FF70 waits on after its Sleep(0) when
+// the processor it is on is 1; sub_82420088 resets it, from the worker's
+// loop (sub_825E1870, `if (worker == 2)`), sub_825C2790 and sub_825C2940.
+// And the Lua menus' garbage collection on a worker, which enters the menus'
+// critical section and waits for it (Ghosts' sub_821E8DF8 with one more
+// check), the wait for work, called at the same place of the worker's
+// loop, and the yield.
+#define T_DATA_Processor1Free  0x83EF9364u
+#define T_LUI_WorkerJob        821C8D78
+#define T_Job_WakeWait         8241FF18
+#define T_DB_Yield             8241FF70
 
 // the engine
 // MW3's sub_8229D688 (0.99 of its instructions' kinds in order): (code,
@@ -1225,6 +1292,18 @@
 #define T_USERCMD_WEAPON_SHIFT    24u
 #define T_USERCMD_MOVE            0x16u
 
+// The view turned by an angle (mouse_look.cpp), as the campaign's block
+// below has it: AimAssist_UpdateGamePadInput is sub_821252A8, called by
+// CL_GamepadMove (sub_821ADF78), the first client's aim assist state is at
+// 8249E190 and its turn rates (sub_821245A0) read the Sensitivity option out
+// of the settings of the controller the local client is on.
+#define T_AimAssist_UpdateInput 821252A8   // (input, output)
+#define T_AIM_INPUT_LOCAL_CLIENT  40u
+#define T_DATA_AimAssistState     0x8249E190u
+#define T_AIMASSIST_FOV_SCALE     96u
+#define T_CL_ControllerOf       821B2848   // (local client) -> its controller, -1 for none
+#define T_Gamepad_Settings      822D4EC0   // (controller) -> its settings, the Sensitivity option at +4
+
 // Unlocks (iw3_unlock_all.cpp, MW2_UNLOCK_ALL), as Call of Duty 4's
 // multiplayer has them: the one caller of the three operators, the stat read
 // of `stat` (inlined in that caller here) and `statRangeAnyBitsSet`
@@ -1353,6 +1432,26 @@
 #define T_CLIENT_ORIGIN           0u
 #define T_CLIENT_ANGLES           0u
 
+// ---- the view turned by an angle (mouse_look.cpp) ----
+// As Call of Duty 4's block has it, in the next branch of the same engine:
+// AimAssist_UpdateGamePadInput (sub_820D24D0, called by CL_GamepadMove,
+// sub_822C8CF0) has the same input (the pitch at +4, the yaw at +16 and the
+// local client at +40) and output (the pitch at +0, the yaw at +4). Found by
+// its shape, as no run of Call of Duty 4's instructions matches it: the two
+// floats copied from the input to the output, the local client times 3644
+// (Call of Duty 4: 3636) into the aim assist states at 824BDA10, and five
+// functions called after it with (input, output). The first of them
+// (sub_820D17A8) is the turn rates: it blends the hip's and the sight's by
+// how far the sight is up (+104), multiplies the result by the zoom factor
+// at +96 and by the Sensitivity option, which it reads out of the settings
+// of the controller the local client is on (the two functions below).
+#define T_AimAssist_UpdateInput 820D24D0   // (input, output)
+#define T_AIM_INPUT_LOCAL_CLIENT  40u
+#define T_DATA_AimAssistState     0x824BDA10u
+#define T_AIMASSIST_FOV_SCALE     96u
+#define T_CL_ControllerOf       822CB610   // (local client) -> its controller, -1 for none
+#define T_Gamepad_Settings      82294C68   // (controller) -> its settings, the Sensitivity option at +4
+
 // Unlocks (iw3_unlock_all.cpp, MW2_UNLOCK_ALL): the menus' operators as the
 // multiplayer's block has them, found the same way; the co-op lobbies read
 // the stats. T_Dvar_GetIntByName is what the menus' own code asks
@@ -1467,6 +1566,17 @@
 #define T_AIM_STATE_ACTIVE        76u
 #define T_AIM_TURN_RATE_SCALE     172u
 
+// The view turned by an angle (mouse_look.cpp), as the campaign's block below
+// has it. AimAssist_UpdateGamePadInput is sub_82167BD8, called by
+// CL_GamepadMove (sub_8224A648), the one path to the view's angles here; the
+// aim assist's states and the turn rate scale are the field of view's above.
+// The Sensitivity option is a dvar in this engine, not the +4 of the
+// controller's settings, so T_Gamepad_Settings is not defined and the Windows
+// mouse is an angle only under MW2_TOUCH_LOOK=1.
+#define T_AimAssist_UpdateInput 82167BD8   // (input, output)
+#define T_DATA_AimAssistState     T_DATA_AimStates
+#define T_AIMASSIST_FOV_SCALE     T_AIM_TURN_RATE_SCALE
+
 // Not derived for this title: the code that reads each of these checks for zero.
 #define T_DATA_DeviceTable        0u
 #define T_DATA_ClientStates       0u
@@ -1502,6 +1612,20 @@
 // (localClientNum, text): Modern Warfare 3's and Advanced Warfare's, matched
 // once with their size (tools/port_hooks.py, 276 bytes).
 #define T_Cbuf_AddText         8232EA30
+// The script compiler's link of a function's calls to its definition,
+// LinkThread (inst, its calls' list, the definition, far calls allowed): the
+// one user of "unknown function" with CompileError2 (sub_8243E950), which
+// the title's own Com_Error then raises without the function's name (its
+// console prints are compiled out). Its two callers, LinkFile (sub_82435E10)
+// and the compile of one script's includes (sub_8243B858), hold in r29 the
+// variable named after the function: entry (inst 1 ? 0x4002 : 0x6000) + r29
+// of the 16-byte entries at [83A13780 + inst * 128], its name in bits 8 to
+// 23 of the word at +8. A name is a canonical string, its text 4 bytes into
+// the 16-byte entry it numbers at [837B2E00 + inst * 4] (SL_ConvertToString,
+// sub_82441810).
+#define T_Scr_LinkThread       82435CC8
+#define T_DATA_ScrVariables    0x83A13780u
+#define T_DATA_ScrStrings      0x837B2E00u
 
 // the D3D9 library (XDK 11626), not the link-time-optimised build in this
 // executable. The one caller of VdSwap.
@@ -1612,6 +1736,26 @@
 #define T_AIM_STATE_STRIDE        3760u
 #define T_AIM_STATE_ACTIVE        76u
 #define T_AIM_TURN_RATE_SCALE     172u
+
+// ---- the view turned by an angle (mouse_look.cpp) ----
+// AimAssist_UpdateGamePadInput is sub_82139268, called by CL_GamepadMove
+// (sub_823EBC58): the input has the angles at +4 and +16, the stick's two
+// axes at +8 (pitch) and +20 (yaw), each with its limit after it (+12, +24),
+// and the local client at +44 (mouse_look.cpp's default); the output is the
+// pitch at +0 and the yaw at +4. When a dvar is set and the word at +40 of the
+// client is not 2, CL_GamepadMove calls sub_82138A00 instead, with the same
+// input and output, which turns the view by the stick alone (sub_82138770).
+// Dead Ops Arcade's script reads the right stick (getnormalizedcameramovement,
+// sub_8226FF20) as the usercmd's two signed bytes, so a finger's turn is on
+// the stick as well (T_AimAssist_TurnByStick): the first call of the aim
+// assist, sub_82137E68, is the turn rates, which turn the output by the stick.
+#define T_AimAssist_UpdateInput 82139268   // (input, output)
+#define T_AimAssist_UpdateInputAlt 82138A00   // (input, output)
+#define T_DATA_AimAssistState     T_DATA_AimStates
+#define T_AIMASSIST_FOV_SCALE     T_AIM_TURN_RATE_SCALE
+#define T_AimAssist_TurnByStick 82137E68   // (input, output)
+#define T_AIM_INPUT_PITCH_AXIS    8u
+#define T_AIM_INPUT_YAW_AXIS      20u
 
 // Not derived for this title: the code that reads each of these checks for zero.
 #define T_DATA_DeviceTable        0u
@@ -1739,6 +1883,24 @@
 // not invited (82204D4C; a dvar pointer, the integer at +12).
 #define T_DATA_FirstPublicSlotDvar 0x82EE1D74u
 #define T_DVAR_CURRENT            12u
+// What a bot meets in an online game (the dvar onlinegame is 1: an Xbox LIVE
+// party's match, private or not; a System Link game has it 0). The end of
+// Callback_PlayerConnect, in the script maps/mp/gametypes/_globallogic.gsc,
+// leaves a client with pers["isBot"] set alone (the script that adds the
+// title's own test clients sets it, right after addtestclient returns) and
+// kicks any other whose getstat of 205, 215, 225, 235 or 245 is 0: the first
+// perk of each of the five classes a new profile is given (mp/stats_init.cfg),
+// so a profile with none is blank or tampered with (the file calls the check
+// a stand-in for a checksum the code does not have). A test client's
+// stats are 8 KB of zeros: SV_SendClientGameState (822052B0) clears them at
+// client+0xA0C04 and marks them received, for a client with the flag above.
+// The kick is the script's `kick` (the function table's entry at 823A3384),
+// which queues "tempBanClient %i\n" (82067A94) for the client number in its
+// first parameter, and does nothing when it has none. Scr_GetInt reads that
+// parameter, as the script's getstat (82257DD8) does its own.
+#define T_GScr_Kick               82255130
+#define T_Scr_GetInt              8220D970   // (index) -> the integer
+#define T_DATA_ScrParamCount      0x82E399C4u   // the word the script's kick tests first (the script machine's, 82E399A8 + 28)
 // A gentity (0x274 bytes, the array at 8287C660): +0x15C the gclient, +0x1A0
 // health (the script's entity field table, 82046D88). A gclient (0x31B0
 // bytes): the player state first, then what the script's client fields read
@@ -1897,6 +2059,13 @@
 
 #define MW2_TITLE_NAME  "MW3 multiplayer"
 #define T_ENTRY_POINT   0x824DBAE0u          // the XEX header's ENTRY_POINT
+
+// Where the title keeps the handle of the event its job worker on the
+// console's hardware thread 1 holds the database thread with
+// (processor_share.h): what sub_822A8DB8 waits on after its Sleep(0) when
+// the processor it is on is 1; sub_822A8ED0 resets it, from the worker's
+// loop (sub_82425890, `if (worker == 2)`), sub_8240BE38 and sub_8240BFE8.
+#define T_DATA_Processor1Free  0x830B0ED8u
 
 // the engine
 // The campaign's sub_8229D688: the first 136 instructions are equal, and the
@@ -2562,6 +2731,11 @@
 #define MW2_TITLE_NAME  "MW3 campaign"
 #define T_ENTRY_POINT   0x82459E58u          // the XEX header's ENTRY_POINT
 
+// As the multiplayer's: the handle sub_822A35E0 waits on, reset by
+// sub_822A36F8 from the worker's loop (sub_824023F0, `if (worker == 2)`),
+// sub_823E8878 and sub_823E8A28.
+#define T_DATA_Processor1Free  0x83803980u
+
 // the engine
 #define T_Com_Error            8229D688   // logs the error and who raised it; takes (code, format, ...) as MW2's does
 
@@ -2682,6 +2856,24 @@
 #define T_AimAssist_UpdateInput 820C4CF8
 #define T_DATA_AimAssistState     0x82515F90u
 #define T_AIMASSIST_FOV_SCALE     288u
+// The part of it that turns the view by the right stick, as Advanced
+// Warfare's: sub_820C4088, the same shape (the stick the pitch axis at +12
+// of the input and the yaw axis at +24, the angles in the output at +0 and
+// +4, the rate it works up left in the aim assist state at +300 and +304).
+// Hunter Killer's vehicle is turned by the stick, which a finger's angle
+// does not turn (mw3#31).
+#define T_AimAssist_TurnByStick 820C4088   // (input, output)
+#define T_AIM_INPUT_PITCH_AXIS    12u
+#define T_AIM_INPUT_YAW_AXIS      24u
+// Hunter Killer's underwater vehicle holds the view to its own nose
+// (vehCam_yawClamp and vehCam_pitchClamp 0.1) and turns by the stick alone:
+// with vehSubmarineControls 2 its controls (sub_82387E78) are the usercmd's
+// pitch and yaw bytes at +0x20 and +0x21, which CL_GamepadMove fills from
+// the right stick before it asks the aim assist for the view. An angle
+// added to the view there is taken back the frame after, so what a scene
+// takes back of a turn is owed to the stick until the scene has turned by
+// it (mouse_look.h, OwedStick; mw3#31).
+#define T_AIM_TURN_OWED           1
 #define T_CL_ControllerOf       82135AA0
 #define T_Gamepad_Settings      8212E3C8
 // A map pack's animation trees and streamed files, as the multiplayer's
@@ -2765,7 +2957,7 @@
 
 #elif defined(MW2_TITLE_MP) && !defined(MW2_VERSION_TU0)
 
-#define MW2_TITLE_NAME  "multiplayer"
+#define MW2_TITLE_NAME  "MW2 multiplayer"
 #define T_ENTRY_POINT   0x823A90C8u          // the XEX header's ENTRY_POINT
 
 // D3D9 (statically linked; the same library build in both executables)
@@ -3099,14 +3291,9 @@
 #define T_CLIENT_ORIGIN           437312u       // x, y, z
 #define T_CLIENT_ANGLES           453512u       // pitch, yaw, roll
 
-// The title's SPA, its XEX resource named after the title id, as the image
-// holds it: the presence strings (presence.cpp).
-#define T_DATA_Spa                0x83DA0000u
-#define T_DATA_SpaSize            644933u
-
 #elif !defined(MW2_VERSION_TU0)
 
-#define MW2_TITLE_NAME  "campaign"
+#define MW2_TITLE_NAME  "MW2 campaign"
 #define T_ENTRY_POINT   0x82370940u          // the XEX header's ENTRY_POINT
 
 // D3D9
@@ -3195,14 +3382,9 @@
 #define T_CLIENT_ORIGIN           133188u       // x, y, z
 #define T_CLIENT_ANGLES           149388u       // pitch, yaw, roll
 
-// The title's SPA, its XEX resource named after the title id, as the image
-// holds it: the presence strings (presence.cpp).
-#define T_DATA_Spa                0x83E60000u
-#define T_DATA_SpaSize            644933u
-
 #elif defined(MW2_TITLE_MP)
 
-#define MW2_TITLE_NAME  "multiplayer, disc version"
+#define MW2_TITLE_NAME  "MW2 multiplayer, disc version"
 #define T_ENTRY_POINT   0x823A7FE0u
 #define T_D3D_Present          820DFD10
 #define T_D3D_ArenaWait        820E1E70
@@ -3249,10 +3431,6 @@
 #define T_CLIENT_ORIGIN           437312u
 #define T_CLIENT_ANGLES           453512u
 
-// The title's SPA, its XEX resource named after the title id, as the image
-// holds it: the presence strings (presence.cpp).
-#define T_DATA_Spa                0x83D40000u
-#define T_DATA_SpaSize            625298u
 // The first local client's key catchers (Key_SetCatcher, sub_82181B20): bit
 // 0x10 while a menu has the controller (kernel/input.cpp).
 #define T_DATA_KeyCatchers        0x825A1D48u
@@ -3390,7 +3568,7 @@
 
 #else
 
-#define MW2_TITLE_NAME  "campaign, disc version"
+#define MW2_TITLE_NAME  "MW2 campaign, disc version"
 #define T_ENTRY_POINT   0x82370938u
 #define T_D3D_Present          820C3390
 #define T_D3D_ArenaWait        820B9800
@@ -3433,10 +3611,6 @@
 #define T_CLIENT_ORIGIN           133188u
 #define T_CLIENT_ANGLES           149388u
 
-// The title's SPA, its XEX resource named after the title id, as the image
-// holds it: the presence strings (presence.cpp).
-#define T_DATA_Spa                0x83E60000u
-#define T_DATA_SpaSize            625298u
 // The key catchers (Key_SetCatcher, sub_8212FA88): bit 0x10 while a menu has
 // the controller (kernel/input.cpp).
 #define T_DATA_KeyCatchers        0x82648ABCu
@@ -3530,6 +3704,12 @@
 #else
 #define T_PROTOCOL_LOW         136u
 #endif
+#endif
+
+// The title's hold on the console's hardware thread 1, where it has one
+// (processor_share.h).
+#ifndef T_DATA_Processor1Free
+#define T_DATA_Processor1Free  0u
 #endif
 
 // The console's processors, as XSetThreadProcessor numbers them, whose

@@ -73,8 +73,15 @@ namespace vk::shaders
     // slots a pixel program undoes the console's gamma curve in
     // (bindings::ReadBackProgram); none for a program as the title loads it.
     // `untested`: without the alpha test (bindings::UntestedProgram).
+    // `unclipped`: a vertex program with its depth clamped into the clip
+    // volume (bindings::UnclippedProgram).
     Built Build(shader::Type type, const uint32_t* code, size_t words, bool scaled, VkFormat depthFormat,
-                uint32_t readBack = 0, bool untested = false);
+                uint32_t readBack = 0, bool untested = false, bool unclipped = false);
     void Destroy(Built& built);
+    // What Build has taken so far, on every thread: the shaders it was asked
+    // for, the time translating them and the driver's time making their
+    // modules (microseconds). For the report's cost of a shader against a
+    // pipeline's. Any thread.
+    void BuildTimes(uint64_t& built, uint64_t& translateMicroseconds, uint64_t& moduleMicroseconds);
 }
 #endif

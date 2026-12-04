@@ -58,24 +58,8 @@ namespace android
     // What the display runs at, from the app (Display.getRefreshRate): at the
     // surface's making, and whenever the display's mode changes after it.
     double RefreshHz();
-    // The activity is not in front: nothing is presented, the sound stream
-    // is paused, and the title is held (WaitWhilePaused).
-    bool Paused();
-    // Other players are in this game (kernel::OthersHeard): a pause does
-    // not hold it, so their match goes on.
-    bool OnlineWithOthers();
-    // Blocks while the activity is not in front, until it is again or the
-    // run ends; true when it waited. The title's frame loop is held here once
-    // a frame (VdSwap), the mixer once a mixer frame, and every thread of the
-    // title's that runs out a wait's time, sleeps or yields
-    // (kernel::HoldWhileAway), so the run then uses no processor
-    // (runtime/pause_gate.h). With other players in the game it returns at
-    // once, unless `evenOnline` (the mixer: nobody hears it): the frame loop
-    // is then only slowed (PaceWhileAway).
-    bool WaitWhilePaused(bool evenOnline = false);
-    // Not in front and not held (OnlineWithOthers): the frame loop's frames
-    // are kept ten a second apart, as nobody sees them.
-    void PaceWhileAway();
+    // The activity's pause and resume close and open the pause gate
+    // (runtime/away.h), which holds the title while it is not in front.
 
     // The presenter acknowledges that it has let go of the window, which is
     // what surfaceDestroyed waits for before it returns to Android.
@@ -112,6 +96,10 @@ namespace android
     // A sentence the player is to read during the run, which the app shows
     // over the game for a few seconds: a mode that cannot go online (signin.h).
     void Notice(const std::string& text);
+    // An achievement just earned (achievements.h): the app draws its popup in
+    // the player's language, hands the picture back (nativeShowToast, toast.h)
+    // and plays its chime. `name` is the title's own, the app's fallback.
+    void Achievement(uint32_t id, const std::string& name, uint32_t gamerscore);
     // The renderer cannot show the game -- no driver opened, the device
     // lacks something the renderer needs, no swapchain: the status above,
     // and the app is told at once (GameActivity.onRendererFailed), which
@@ -262,15 +250,21 @@ namespace android::driver
     void* Open(std::string& error);
     // What was opened, for the log and the app's "driver" line.
     const std::string& Description();
+    // The graphics driver's own variables (FD_*, TU_*, IR3_*, MESA_*) the
+    // process held as Turnip was opened, "NAME=value NAME=value", or "".
+    const std::string& Variables();
     // True when the chosen driver was asked for and did not load, so the app
     // can tell the player instead of silently running on the system's.
     bool CustomDriverFailed();
     // Whether the selected driver can run the renderer (gpu/vulkan/selftest.cpp):
-    // the device made as a run makes it and one frame drawn off screen and
-    // read back. "" when every pixel checked is right, or what went wrong;
-    // each step is written to `reportPath` as it starts. For a process of its
-    // own, which a driver that crashes takes with it.
-    std::string SelfTest(const char* reportPath);
+    // the device made as a run makes it, one frame drawn off screen and
+    // read back, and then a swapchain made on `window` (a window the caller
+    // keeps, one the compositor takes frames from) as the presenter makes
+    // it: a driver that draws and cannot present shows nothing. No window,
+    // no swapchain check. "" when every pixel checked is right, or what went
+    // wrong; each step is written to `reportPath` as it starts. For a
+    // process of its own, which a driver that crashes takes with it.
+    std::string SelfTest(const char* reportPath, ANativeWindow* window);
 }
 
 // ---- performance ----------------------------------------------------------
