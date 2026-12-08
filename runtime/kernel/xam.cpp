@@ -8,8 +8,10 @@
 #include <ppc_recomp_shared.h>
 #include "kernel.h"
 #include "objects.h"
+#include "last_error.h"
 #include "dirty_disc.h"
 #include "voice.h"
+#include "../away.h"
 #include "../guest.h"
 #include "../achievements.h"
 #include "../log.h"
@@ -572,6 +574,30 @@ namespace
                std::to_string(s.privateSlots) + " " + Hex(s.nonce, 8);
     }
 
+    // Whether this machine hosts a session now -- a system-link game, or a
+    // party or lobby it made -- and whether it is in any session at all, one it
+    // joined included, for the app's pause (away.h): a game that hosts is in
+    // the middle of its own match, one that is in somebody else's session is a
+    // guest, and one with no session is in no match whatever datagrams reach it
+    // (a menu on a network that carries other copies' searches). Whenever the
+    // sessions change.
+    void UpdateHosting()
+    {
+        bool hosting = false, any = false, systemLinkOn = false;
+        {
+            std::lock_guard g(g_sessionLock);
+            any = !g_sessions.empty();
+            for (const auto& [object, s] : g_sessions)
+            {
+                hosting = hosting || s.systemLink || (s.flags & kHost) != 0;
+                systemLinkOn = systemLinkOn || (s.systemLink && s.on);
+            }
+        }
+        away::NoteHosting(hosting);
+        away::NoteSessions(any);
+        away::NoteSystemLinkMatch(systemLinkOn);
+    }
+
     // The system-link game this machine hosts: the newest such session that
     // is on, from its creation (the server spawning a map) or start to its
     // end (the server shutting down, or the map ending). Told to the service
@@ -579,6 +605,7 @@ namespace
     // telling, so that two threads cannot tell it in the other order.
     void PublishHosted()
     {
+        UpdateHosting();
         auto* service = online::Get();
         if (!service) return;
         std::lock_guard a(g_advertLock);
@@ -779,6 +806,7 @@ namespace
             }
         }
         LOGI("online: session %08x migrated, this machine %s", uint32_t(words[0]), host ? "hosts it now" : "follows the new host");
+        UpdateHosting();
         PublishJoinable();
         PublishListing();
         if (uint64_t peer; !host && kernel::XnAddrPeer(info->hostAddress, peer))
@@ -1609,18 +1637,38 @@ PPC_FUNC(__imp__XamSessionRefObjByHandle)
 PPC_FUNC(__imp__XMsgInProcessCall)
 {
     // (app, message, param1, param2)
+    kernel::NoteLastError(ctx, "XMsgInProcessCall");
     ctx.r3.u64 = XamMessage(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32).result;
 }
 
 PPC_FUNC(__imp__XMsgStartIORequest)
 {
-    // (app, message, overlapped, buffer, length). The asynchronous form of the
-    // same call: it finishes inline here, but the caller polls the overlapped
-    // block, so the answer has to go there and the call itself say "pending".
-    const uint32_t overlapped = ctx.r5.u32;
-    const Reply reply = XamMessage(ctx.r3.u32, ctx.r4.u32, ctx.r6.u32, ctx.r7.u32, overlapped);
+    // (app, message, overlapped, buffer, length). With an overlapped block it
+    // is the asynchronous form of the same call: it finishes inline here, but
+    // the caller polls the block, so the answer has to go there and the call
+    // itself say "pending".
+    const uint32_t app = ctx.r3.u32, message = ctx.r4.u32, overlapped = ctx.r5.u32;
+    kernel::NoteLastError(ctx, "XMsgStartIORequest");
+    const Reply reply = XamMessage(app, message, ctx.r6.u32, ctx.r7.u32, overlapped);
     if (reply.pending) { ctx.r3.u64 = X_ERROR_IO_PENDING; return; }
-    if (!overlapped) { ctx.r3.u64 = reply.result; return; }
+    if (!overlapped)
+    {
+        // Without one the request is over when this returns, and its answer
+        // is the thread's last error (last_error.h): the caller -- the XDK's
+        // XSessionCreate, XUserSetContext and the like, linked into the
+        // title -- reads that and nothing else once this has not failed
+        // outright. What the thread's last failed call had left there is not
+        // this request's.
+        const uint32_t before = kernel::LastError(ctx);
+        kernel::SetLastError(ctx, reply.extended);
+        if (kernel::TraceLastError())
+            LOGI("last-error: thread %u's request %02x/%08x to XAM has no overlapped block: its result %08X is the thread's "
+                 "last error now (%08X), which was %u (%08X) (called from %s)",
+                 kernel::LastErrorThread(ctx), app, message, reply.result, reply.extended, before, before,
+                 kernel::GuestCallers(ctx).c_str());
+        ctx.r3.u64 = reply.result;
+        return;
+    }
     CompleteOverlappedEx(overlapped, reply.result, reply.extended, 0);
     ctx.r3.u64 = X_ERROR_IO_PENDING;
 }

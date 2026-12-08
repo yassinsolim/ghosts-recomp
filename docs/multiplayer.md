@@ -645,22 +645,66 @@ keeps nothing, as nothing here keeps a skill.
 
 Android's pause holds a game where it stands ([android.md](android.md#staying-alive-in-the-background-gameservicekt)),
 and a held host is the last row above for everyone else. So a game that has
-other players in it is not held. The signal is `away::OthersHeard`
-(`runtime/away.h`, told by `runtime/kernel/net.cpp`): the title took a datagram from another copy of the
-game in the last five seconds. Every title's game traffic reaches it through
-`NetDll_recvfrom` and the online service (relay, LAN or Steam), whoever hosts
-and whoever joined: the signal is in the kernel every title shares, not in a
-title. A lobby's stream (`NetDll_recv`, Steam's lobbies) counts the same.
-Bots, the campaign, Zombies alone and a
-lobby alone send this copy nothing, and with `MW2_NETWORK=none` nothing but
-itself can reach it, so those are held. What it does not see: a player who has
-sent nothing for five seconds, and the demonware services of Advanced Warfare
-and Black Ops III, which are not other players.
+other players in it is not held at once, and not for ever. The signal is
+`away::OthersHeard` (`runtime/away.h`, told by `runtime/kernel/net.cpp`): the
+title took a datagram from another copy of the game in the last five seconds.
+Every title's game traffic reaches it through `NetDll_recvfrom` and the online
+service (relay, LAN or Steam), whoever hosts and whoever joined: the signal is
+in the kernel every title shares, not in a title. A lobby's stream
+(`NetDll_recv`, Steam's lobbies) counts the same. Bots, the campaign, Zombies
+alone and a lobby alone send this copy nothing, and with `MW2_NETWORK=none`
+nothing but itself can reach it, so those are held. What it does not see: a
+player who has sent nothing for five seconds, and the demonware services of
+Advanced Warfare and Black Ops III, which are not other players. What it
+cannot tell from a player is a stranger's System Link search heard by a copy
+that has a session. A copy that has none, which is to say the kernel has no
+session of its own in `g_sessions` (`away::NoteSessions`, told by
+`UpdateHosting` in `runtime/kernel/xam.cpp`: one it made or one it joined,
+System Link or Live), is in no match whatever it hears, and is held: the
+multiplayer's first menu, the campaign, a menu on a network that carries other
+copies' searches. Advanced Warfare makes two lobby sessions as System Link's
+menu opens, so from there on a stranger's search keeps the copy like a match:
+dark and for the bound below, not drawn and not for ever as it once was.
 
-Kept running, the game's frames come ten a second (`away::PaceWhileAway`),
-drawn and let go unseen; its mixer and voice capture are held and the sound
-stream paused, as nobody hears them. When the others are gone (five seconds
-without a packet), the next wait or frame holds the game as an offline one.
+Whether this copy hosts is the kernel's say too (a System Link session or a
+Live party or lobby it made), and says only what the app writes in the
+notification (host or player).
+Kept running, the game's frames come ten a second (`away::PaceWhileAway`), not
+drawn; its voice capture is held and the sound stream paused, as nobody hears
+them, but its mixer goes on at its own pace and its frames are dropped (the
+title's sound engine gives a sound's state back only by being mixed: Black Ops'
+pool of 222 voice states ran dry 13 s into a kept match when the mixer stood
+still, `Com_Error` "ran out of voice states"; `MW2_TRACE_VOICES=1` says the
+count once a second). The time is `MW2_AWAY_KEEP` seconds (600) from when the
+screen was lost, whatever the mode (`runtime/away_policy.h`):
+
+| Away, and | Before the time | At the time | After it |
+| --- | --- | --- | --- |
+| nobody else heard (single player, a menu, bots, a quiet host) | held | | held |
+| a host with players, or a player in somebody's match | kept, dark | leaves the match once | held |
+| the controls' editor open, others heard | kept, no end | | |
+
+What the others see: a host that is kept answers at ten frames a second, as a
+slow host would, and a player who sends no input may be dropped by the title's
+own idle kick first (Black Ops III at about 60 s). At the time, a client's
+`disconnect` is an ordinary leave. A System Link host of Modern Warfare 2's
+match sends the title's own End Game (`cmd mr <server id> -1 endround`, the
+menu response of its pause menu's End Game: `runtime/away.cpp`,
+`away_policy.h`'s `LeavingAs`): the match ends for everybody, the others read
+the match summary, and the title disconnects by itself about ten seconds later;
+the Leave lasts up to 30 s for that and is over when nobody is heard any more.
+A raw `disconnect` of that host was the host vanishing: the title's players
+choose a new host among themselves and Modern Warfare 2's System Link has no
+playlist to choose the next map from, so they read the error "Playlist has no
+entries". Every other title's System Link host still sends `disconnect`
+(Modern Warfare 3's players read "Host has left the game"), and so does a Live
+party or private match's host, whom the others time out or migrate from as the
+title does for any host that vanishes. A copy held after that hears nothing
+until its player is back;
+when the others are gone before the time (five seconds without a packet), the
+next wait or frame holds the game as an offline one.
+
+What a kept host costs: a title's own waits are left awake on a device they were not measured on (`runtime/busy_waits.h`), and a kept game is paced to ten frames a second, so a thread that polls for a frame spins for the hundred milliseconds between two. Black Ops spent 397 to 401% of an AYN Thor's cores that way (main thread and server 95% each, two job workers 98% each) against 18 to 30% for the other titles that were looked at; while a game is away every device now takes the title's sleeping waits, which takes the main thread and the server to under 5% (206% in all). The two job workers still go round the render batches (`r_draw_lightmap`, `r_draw_decal`) that answer "not done", 440,000 to 560,000 pops a second each, and the lap rule of `runtime/jq_wait.cpp` does not stop them: open.
 
 ## Xbox LIVE private matches
 
