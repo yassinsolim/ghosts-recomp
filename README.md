@@ -31,7 +31,8 @@ Other games: [Modern Warfare 3](https://github.com/yassinsolim/mw3-recomp)
 [Advanced Warfare](https://github.com/yassinsolim/aw-recomp) ·
 [Black Ops III](https://github.com/yassinsolim/bo3-recomp) ·
 [World at War](https://github.com/yassinsolim/waw-recomp) ·
-[Black Ops](https://github.com/yassinsolim/bo1-recomp)
+[Black Ops](https://github.com/yassinsolim/bo1-recomp) ·
+[Black Ops II](https://github.com/yassinsolim/bo2-recomp)
 
 **Supported devices** (tested = run by the project; nothing else is):
 
@@ -305,6 +306,9 @@ The code in this repository is licensed under the
 [GNU General Public License v3.0 only](LICENSE), as the projects it derives
 from are. Third-party components keep their own licences
 ([THIRD_PARTY.md](THIRD_PARTY.md)).
+
+The copyright lines and a request to credit the project are in
+[NOTICE](NOTICE).
 
 ## Disclaimer
 
