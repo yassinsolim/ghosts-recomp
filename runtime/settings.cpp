@@ -3,12 +3,24 @@
 #include <cstdlib>
 #include <fstream>
 
+namespace
+{
+    // An editor that saves "UTF-8 with BOM" puts EF BB BF in front of the
+    // file's first line, which would then not start with the name it holds.
+    void SkipByteOrderMark(std::string& line)
+    {
+        if (line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);
+    }
+}
+
 std::string settings::Load(const std::filesystem::path& path)
 {
     std::string set;
     std::ifstream file(path);
-    for (std::string line; std::getline(file, line);)
+    bool firstLine = true;
+    for (std::string line; std::getline(file, line); firstLine = false)
     {
+        if (firstLine) SkipByteOrderMark(line);
         while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
         const size_t equals = line.find('=');
         // The runtime's own switches, not a way to set any variable at all.
@@ -44,8 +56,10 @@ namespace
     {
         std::string set;
         std::ifstream file(path);
-        for (std::string line; std::getline(file, line);)
+        bool firstLine = true;
+        for (std::string line; std::getline(file, line); firstLine = false)
         {
+            if (firstLine) SkipByteOrderMark(line);
             const auto blank = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
             while (!line.empty() && blank(line.back())) line.pop_back();
             size_t first = 0;
@@ -92,7 +106,8 @@ bool settings::IsDiagnosticSwitch(const std::string& name)
                                "MW2_LOG_TIME", "MW2_LOG_ALL", "MW2_WATCHDOG", "MW2_FRAME_LOG", "MW2_FRAME_LOG_SHADERS",
                                "MW2_SHADER_STATS", "MW2_SHADER_IR", "MW2_VERTEX_TEXELS", "MW2_KEEP_VERTICES",
                                "MW2_HOST_ORDER", "MW2_FINITE_POSITION", "MW2_ADRENO_BC", "MW2_FORCE_BC_HW",
-                               "MW2_FORCE_BC_DECOMPRESS", "MW2_ADRENO6_UBWC", "MW2_NO_PIPELINE_LIBRARIES",
+                               "MW2_FORCE_BC_DECOMPRESS", "MW2_ADRENO6_UBWC", "MW2_ADRENO650_NO_SYNCDRAW",
+                               "MW2_NO_PIPELINE_LIBRARIES",
                                "MW2_FORCE_PIPELINE_LIBRARIES", "MW2_FORCE_LEGACY_RENDERING", "MW2_NO_SHADOW",
                                "MW2_NO_CULL", "MW2_NO_DEPTH_TEST", "MW2_NO_STENCIL_TEST", "MW2_NO_MERGE",
                                "MW2_JOIN_SEGMENTS", "MW2_TIGHT_PASSES", "MW2_DEPTH_ONLY_STAYS", "MW2_UNTESTED_PROGRAMS",

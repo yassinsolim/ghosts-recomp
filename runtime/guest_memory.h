@@ -28,13 +28,15 @@ namespace guest
 #if defined(WAW_TITLE)
     // World at War's multiplayer image ends at 0x860B0000 and its lookup
     // table 0x72F588 after that; the campaign's ends at 0x84F30000, with a
-    // table of 0x762D88.
+    // table of 0x762D88. With title update 7 they end at 0x86030000 and
+    // 0x85040000, with tables of 0x749588 and 0x781188.
     inline constexpr uint32_t kHeapBase      = 0x87000000u;
 #elif defined(COD4_TITLE_MP) || defined(AW_TITLE) || defined(BO3_TITLE) || defined(BO1_TITLE)
     // (Black Ops' multiplayer image ends at 0x845F0000 and its lookup table
     // 0xAC9090 after that; the campaign's ends at 0x84070000.)
     // Call of Duty 4's multiplayer image ends at 0x853D0000 and its lookup
-    // table 0x5AC988 after that. Advanced Warfare's images end at 0x84D90000
+    // table 0x5AC988 after that (0x853E0000 and 0x5BE588 as title update 4
+    // makes it). Advanced Warfare's images end at 0x84D90000
     // (the campaign) and 0x84CB0000 (the multiplayer), with tables of
     // 0xCD2C12 and 0xF0CAB0 bytes after them, the higher ending at 0x85BBCAB0.
     // Black Ops III's multiplayer image ends at 0x84970000 and its table

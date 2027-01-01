@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityManager
 import android.content.BroadcastReceiver
-import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -20,7 +19,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
-import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.text.TextUtils
@@ -44,11 +42,9 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -155,9 +151,10 @@ class GameActivity : PadActivity(), NativeListener {
     private lateinit var bootText: TextView
     private lateinit var bootNote: TextView
     private lateinit var bootBar: ProgressBar
-    private var editPanel: EditPanel? = null
+    private var editPanel: ControlEditor? = null
 
     private val pads = GamepadInput()
+    private val kbm = KeyboardMouseInput()
     private val gyro: GyroInput by lazy { GyroInput(this) }
     // Between onResume and onPause.
     private var inFront = false
@@ -180,9 +177,24 @@ class GameActivity : PadActivity(), NativeListener {
         override fun onReceive(context: Context, intent: Intent) = syncAway()
     }
     private val handler = Handler(Looper.getMainLooper())
-    private var vibrator: Vibrator? = null
-    // The title's motor speeds as vibrations (RumbleMotor), on the main thread.
-    private val rumble = RumbleMotor()
+    // The title's motor speeds as vibrations, in the controller being played with or in the phone; on the main thread.
+    private val rumble by lazy {
+        val phone = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+        RumbleRoute(phone?.let { PhoneVibrator(it) }) { deviceId ->
+            padVibrators(deviceId).also {
+                padLog("pad: id $deviceId " + when {
+                    it == null -> "has no motor Android knows of: its rumble is the phone's"
+                    it.twoMotors -> "rumbles by itself, with two motors"
+                    else -> "rumbles by itself, with one motor"
+                })
+            }
+        }
+    }
     private val rumbleTick = Runnable { driveRumble() }
 
     private val statsValues = FloatArray(BootCompile.STATS_VALUES)
@@ -214,6 +226,13 @@ class GameActivity : PadActivity(), NativeListener {
     private var displayAsked = 0
     /** The session as a performance report has it, for a player who chose to send them (PerfReports.kt). */
     private var perfSession: PerfSession? = null
+    /** The run's step down in the heat, and its state as last read and logged (watchHeat). */
+    private val heatStep by lazy { HeatStep(prefs.powerMode) }
+    private var heatTicks = 0
+    private var heatStatus = -1
+    /** The mode asked for has had its time, and the saver's limit is not even in the one the screen is in (checkSaverRate). */
+    private var displaySettled = false
+    private var saverUneven = false
 
     // The system changes the display's mode under a running game: it grants
     // the rate asked for a moment after the surface is made, and takes it
@@ -228,6 +247,7 @@ class GameActivity : PadActivity(), NativeListener {
             logDisplayMode()
             NativeBridge.nativeSetRefreshRate(refreshHz())
             syncAway()
+            checkSaverRate()
         }
     }
 
@@ -492,6 +512,9 @@ class GameActivity : PadActivity(), NativeListener {
         }
     }
 
+    /** The battery's temperature and the app's memory for the counter's line, read on the thermal thread. */
+    private val statsExtras by lazy { StatsExtras({ batteryTempC() }, StatsExtras::residentMb, thermalThread) }
+
     private fun getBatteryStats(): Triple<Float, Boolean, Int> {
         return try {
             val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
@@ -519,6 +542,7 @@ class GameActivity : PadActivity(), NativeListener {
                 keepSampleCounts()
                 measureBestLooking()
                 perfSession?.tick()
+                watchHeat()
             }
             if (prefs.showStats && NativeBridge.isLoaded()) {
                 if (cachedRendererInfo.isEmpty()) {
@@ -560,6 +584,7 @@ class GameActivity : PadActivity(), NativeListener {
                     if (frameTimeMs > 0f) append(String.format(Locale.US, " · %.1f ms", frameTimeMs))
                     val limit = limitText()
                     if (limit.isNotEmpty()) append(" · ").append(limit)
+                    if (prefs.statsExtras) append(statsExtras.text(SystemClock.elapsedRealtime()))
                     if (shaders != null && !shaders.complete) {
                         append(" · ").append(getString(R.string.counter_shaders, shaders.percent))
                     }
@@ -1072,7 +1097,7 @@ class GameActivity : PadActivity(), NativeListener {
         // Sustained performance mode locks CPU/GPU governors to steady frequencies
         // to prevent erratic thermal throttling mid-gameplay.
         window.setSustainedPerformanceMode(true)
-        DisplayRate.request(window, shownDisplay(), prefs.fpsLimit)
+        DisplayRate.request(window, shownDisplay(), prefs.runLimit)
         logDisplayMode()
         getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, handler)
         ContextCompat.registerReceiver(
@@ -1080,14 +1105,18 @@ class GameActivity : PadActivity(), NativeListener {
             IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        handler.postDelayed({ sayDisplayHeld() }, 5000)
+        handler.postDelayed({
+            sayDisplayHeld()
+            displaySettled = true
+            checkSaverRate()
+        }, 5000)
 
-        vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        pads.onUsed = {
+            kbm.release()
+            if (rumble.padUsed(it)) driveRumble()
         }
+        pads.onGone = { if (rumble.padGone(it)) driveRumble() }
+        kbm.onEscape = { if (started && !overlay.editing && !menu.isOpen) showMenu() }
 
         NativeBridge.listener = this
         NativeBridge.nativeInit(
@@ -1240,8 +1269,12 @@ class GameActivity : PadActivity(), NativeListener {
         overlay.layout.find("talk")?.visible = voiceChat && prefs.voicePushToTalk
         overlay.visibility = if (prefs.touchControls) View.VISIBLE else View.GONE
         overlay.onLayoutEdited = { overlay.layout.save(this); applyStatsPlace() }
-        overlay.onSelectionChanged = { editPanel?.show(it) }
         overlay.onMenuChord = { if (started && !overlay.editing && !menu.isOpen) showMenu() }
+        overlay.onTouched = {
+            kbm.release()
+            if (rumble.touched()) driveRumble()
+        }
+        kbm.attach(surfaceView)
         root.addView(
             overlay,
             FrameLayout.LayoutParams(
@@ -1419,6 +1452,7 @@ class GameActivity : PadActivity(), NativeListener {
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val cut = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
             cutout = StatsPlace.Insets(cut.left, cut.top, cut.right, cut.bottom)
+            overlay.cutout = cutout
             applyStatsPlace()
             insets
         }
@@ -1562,7 +1596,7 @@ class GameActivity : PadActivity(), NativeListener {
         val line = "display ${shown.displayId}: mode ${mode.modeId}, " +
             "${mode.physicalWidth}x${mode.physicalHeight} at ${mode.refreshRate} Hz; it has " +
             shown.supportedModes.joinToString { "${it.modeId}: ${it.refreshRate} Hz" } +
-            "; FPS limit ${prefs.fpsLimit}"
+            "; FPS limit ${prefs.runLimit}"
         if (line == displayModeLogged) return
         displayModeLogged = line
         android.util.Log.i("MW2", line)
@@ -1571,7 +1605,7 @@ class GameActivity : PadActivity(), NativeListener {
     // Said once a run, when the mode request above has had its time
     // (DisplayRate.kt); the launcher says the same, and how to mend it.
     private fun sayDisplayHeld() {
-        val limit = prefs.fpsLimit
+        val limit = prefs.runLimit
         val now = DisplayRate.heldAt(shownDisplay(), limit) ?: return
         android.util.Log.i("MW2", "display: held at $now Hz by the system under an FPS limit of $limit")
         android.widget.Toast.makeText(
@@ -1625,7 +1659,7 @@ class GameActivity : PadActivity(), NativeListener {
         prefs.settleBestLooking(title.name)
         runStartedBest = prefs.graphicsPreset == GraphicsPresets.BEST
         runRenderScale = prefs.renderScale
-        runStartedAt = prefs.fpsLimit
+        runStartedAt = prefs.runLimit
         prefs.graphicsSummary().take(3).forEach { NativeBridge.nativeLog(false, "graphics: $it") }
         NativeBridge.nativeSetOption("MW2_SCALE", prefs.renderScale.toString())
         val adreno6xx = FrameRates.adreno6xxChip
@@ -1649,12 +1683,14 @@ class GameActivity : PadActivity(), NativeListener {
         val resolution = prefs.sceneResolution
         ResolutionScale.logLine(prefs.scene, (prefs.resolutionScale * 100f).roundToInt(), resolution, onMali)
             ?.let { NativeBridge.nativeLog(false, "graphics: $it") }
-        for ((name, value) in ResolutionScale.sceneOptions(prefs.scene, resolution, onMali)) {
+        for ((name, value) in PowerMode.sceneOptions(prefs.powerMode, ResolutionScale.sceneOptions(prefs.scene, resolution, onMali))) {
             NativeBridge.nativeSetOption(name, value)
         }
         // Modern Warfare 2 alone has the hook (runtime/model_detail.cpp).
         if (!Title.isMw3) NativeBridge.nativeSetOption("MW2_LOD_BIAS", prefs.detailBias.toString())
-        NativeBridge.nativeSetOption("MW2_FPS_LIMIT", prefs.fpsLimit.toString())
+        NativeBridge.nativeSetOption("MW2_FPS_LIMIT", prefs.runLimit.toString())
+        // A menu asks for fewer frames than play (runtime/menu_rate.h).
+        NativeBridge.nativeSetOption("MW2_MENU_FPS", PowerMode.menuLimit(prefs.powerMode).toString())
         // A limit nobody chose is where the run starts, and it may be held
         // to a slower one of the rates this screen shows evenly.
         NativeBridge.nativeSetOption("MW2_FPS_AUTO", if (prefs.fpsFollowsDevice) "1" else "")
@@ -1687,6 +1723,10 @@ class GameActivity : PadActivity(), NativeListener {
             NativeBridge.nativeSetOption("MW2_BOTS", if (prefs.botCount > 0) prefs.botCount.toString() else "")
             NativeBridge.nativeSetOption("MW2_BOT_SKILL", prefs.botSkill.toString())
             NativeBridge.nativeSetOption("MW2_BOT_TEAMS", if (prefs.botsAgainstPlayers) "against" else "")
+            if (Title.hasBotClasses)
+                NativeBridge.nativeSetOption("MW2_BOT_CLASS", BotClassPool.forRun(prefs.botClass, Title.isMw2))
+            if (Title.hasBotBackfill)
+                BotBackfill.forRun(prefs.botBackfill, prefs.botBackfillPlayers).forEach { (name, value) -> NativeBridge.nativeSetOption(name, value) }
         }
         // Everything unlocked, every title (docs/unlocks.md).
         UnlockSwitch.forRun(prefs.unlockEverything).forEach { (name, value) -> NativeBridge.nativeSetOption(name, value) }
@@ -1770,6 +1810,8 @@ class GameActivity : PadActivity(), NativeListener {
         DebugOptions.apply(this)
         applyLook()
         NativeBridge.nativePadEnabled(prefs.gamepadEnabled)
+        pads.flipTriggers = prefs.flipPadTriggers
+        pads.tacticalLayout = prefs.tacticalPadLayout
         swapInUse.changedTo(prefs.swapFaceButtons)
         logFaceButtonSwap()
     }
@@ -1840,7 +1882,9 @@ class GameActivity : PadActivity(), NativeListener {
 
     // ---- the menu over the game -----------------------------------------------------
 
-    private val menu: GameMenu by lazy { GameMenu(this, root) { goFullscreen() } }
+    private val menu: GameMenu by lazy {
+        GameMenu(this, root, onPage = { NativeBridge.nativeSetMenuOpen(it != null && !it.showsPicture) }) { goFullscreen() }
+    }
 
     private val help: GameHelp by lazy { GameHelp(this, root, prefs) { goFullscreen() } }
 
@@ -1857,6 +1901,7 @@ class GameActivity : PadActivity(), NativeListener {
         // The pads' events are the menu's from here, and the game would
         // never see what is held now come up.
         pads.release()
+        kbm.release()
         overlay.releaseEverything()
         val rows = mutableListOf<GameMenu.Row>(
             GameMenu.Entry(getString(R.string.resume)) { menu.close() },
@@ -1871,6 +1916,8 @@ class GameActivity : PadActivity(), NativeListener {
             GameMenu.Entry(getString(R.string.menu_look)) { menu.push(lookPage()) },
             GameMenu.Choice(getString(R.string.menu_gamepad), onOff(), if (prefs.gamepadEnabled) 1 else 0) { setGamepad(it == 1) },
             GameMenu.Choice(getString(R.string.swap_face_buttons), onOff(), if (prefs.swapFaceButtons) 1 else 0) { setSwapFaceButtons(it == 1) },
+            GameMenu.Choice(getString(R.string.pad_flip_triggers), onOff(), if (prefs.flipPadTriggers) 1 else 0) { setFlipPadTriggers(it == 1) },
+            GameMenu.Choice(getString(R.string.pad_tactical), onOff(), if (prefs.tacticalPadLayout) 1 else 0) { setTacticalPadLayout(it == 1) },
         )
         // The Live lobby's invitations: MW2's and Call of Duty 4's, and
         // MW3's when it is signed in, which through a relay it is
@@ -1882,7 +1929,10 @@ class GameActivity : PadActivity(), NativeListener {
             rows.add(GameMenu.Entry(getString(R.string.join_game)) { menu.close(); pickNetworkPeer() })
             socialPages?.let { pages ->
                 if (social != null) rows.add(GameMenu.Entry(getString(R.string.social_title)) { pages.open() })
-                else rows.add(GameMenu.Entry(getString(R.string.lobby_code)) { pages.openLobby() })
+                else {
+                    if (prefs.networkBackend == "server") rows.add(GameMenu.Entry(getString(R.string.live_lobbies)) { pages.openLive() })
+                    rows.add(GameMenu.Entry(getString(R.string.lobby_code)) { pages.openLobby() })
+                }
             }
         }
         // Modern Warfare 2's stat cheats write that game's stats file
@@ -2041,6 +2091,9 @@ class GameActivity : PadActivity(), NativeListener {
         })
 
         rows.add(GameMenu.Choice(getString(R.string.menu_stats), onOff(), if (prefs.showStats) 1 else 0) { setStats(it == 1) })
+        rows.add(GameMenu.Choice(getString(R.string.stats_extras), onOff(), if (prefs.statsExtras) 1 else 0) {
+            prefs.statsExtras = it == 1
+        })
         rows.add(
             GameMenu.Choice(
                 getString(R.string.stats_place),
@@ -2085,7 +2138,7 @@ class GameActivity : PadActivity(), NativeListener {
         val line = if (preset == GraphicsPresets.LOWEST) getString(R.string.preset_lowest_line)
         else resources.getStringArray(R.array.preset_lines)[preset]
         return GameMenu.Page(
-            getString(R.string.menu_graphics), rows, line + "\n" + getString(R.string.menu_after_restart),
+            getString(R.string.menu_graphics), rows, line + "\n" + getString(R.string.menu_after_restart), showsPicture = true,
         )
     }
 
@@ -2157,8 +2210,48 @@ class GameActivity : PadActivity(), NativeListener {
      * the runtime's again, from the screen's rate, as a fresh install starts.
      */
     private fun applyFpsLimit() {
-        if (prefs.fpsFollowsDevice) NativeBridge.nativeApplyOption("MW2_FPS_AUTO", "1")
-        else NativeBridge.nativeApplyOption("MW2_FPS_LIMIT", prefs.fpsLimit.toString())
+        val most = if (heatStep.on || saverUneven) HeatStep.LIMIT else Int.MAX_VALUE
+        if (most < prefs.runLimit) NativeBridge.nativeApplyOption("MW2_FPS_LIMIT", most.toString())
+        else if (prefs.fpsFollowsDevice) NativeBridge.nativeApplyOption("MW2_FPS_AUTO", "1")
+        else NativeBridge.nativeApplyOption("MW2_FPS_LIMIT", prefs.runLimit.toString())
+    }
+
+    /**
+     * The Battery saver's limit on a screen the system does not let have the
+     * mode that shows it evenly (PowerMode.uneven): asked once the mode
+     * request has had its time and at each change after, and for the rest of
+     * the run. A slower mode the run asked for itself (followHeldRate) says
+     * nothing of the system.
+     */
+    private fun checkSaverRate() {
+        val limit = prefs.runLimit
+        if (saverUneven || !displaySettled || displayAsked in 1 until limit) return
+        if (!PowerMode.uneven(prefs.powerMode, limit, refreshHz())) return
+        saverUneven = true
+        NativeBridge.nativeLog(false, "display: $limit frames a second are not even at ${refreshHz()} Hz: the battery saver holds ${HeatStep.LIMIT}")
+        applyFpsLimit()
+    }
+
+    /**
+     * The phone's heat, every ten seconds: a change of its state and, once a
+     * minute, the headroom (1.0 is where the system starts to throttle) go to
+     * the log, and the Battery saver steps down by it (HeatStep).
+     */
+    private fun watchHeat() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || heatTicks++ % HEAT_EVERY_TICKS != 0) return
+        val power = getSystemService(PowerManager::class.java) ?: return
+        val status = power.currentThermalStatus
+        if (status != heatStatus || heatTicks % HEAT_LOG_TICKS == 1) {
+            val headroom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) power.getThermalHeadroom(0) else Float.NaN
+            NativeBridge.nativeLog(false, "heat: status $status, headroom " +
+                (if (headroom.isNaN()) "not known" else String.format(java.util.Locale.US, "%.2f", headroom)))
+            heatStatus = status
+        }
+        if (heatStep.changed(status, android.os.SystemClock.elapsedRealtime())) {
+            NativeBridge.nativeLog(false, "heat: battery saver " +
+                (if (heatStep.on) "holds ${HeatStep.LIMIT} frames a second" else "is back at its own limit"))
+            applyFpsLimit()
+        }
     }
 
     /** The sun's shadows as Prefs has them, given to the running title. */
@@ -2195,8 +2288,12 @@ class GameActivity : PadActivity(), NativeListener {
         // a controller's right stick (LookInvert). The gyroscope has its own
         // left and right besides: a finger never turns by that one.
         overlay.lookInvert = prefs.lookInvert
+        kbm.lookInvert = prefs.lookInvert
+        kbm.enabled = prefs.keyboardMouseEnabled
         gyro.invert = prefs.gyroInvert
         pads.invertRightX = prefs.invertPadHorizontal
+        pads.deadZone = prefs.padDeadZone
+        NativeBridge.nativeAimShare(prefs.padAiming)
         gyro.sensitivity = prefs.gyroSensitivity
         gyro.listen(started && seen && prefs.gyroMode != Prefs.GYRO_OFF)
     }
@@ -2241,6 +2338,27 @@ class GameActivity : PadActivity(), NativeListener {
         // A controller's right stick: the title's own Invert option is for up and down.
         rows.add(GameMenu.Choice(getString(R.string.invert_pad_horizontal), onOff(), if (prefs.invertPadHorizontal) 1 else 0) {
             prefs.invertPadHorizontal = it == 1
+            applyLook()
+        })
+        // Its sticks' dead zone: the app's own, or the player's (StickDeadZone).
+        val deadZones = (StickDeadZone.AUTOMATIC..StickDeadZone.MAX).toList()
+        rows.add(GameMenu.Choice(
+            getString(R.string.menu_pad_dead_zone),
+            deadZones.map {
+                if (it == StickDeadZone.AUTOMATIC) getString(R.string.menu_auto) else getString(R.string.menu_percent, it)
+            },
+            nearest(deadZones, prefs.padDeadZone),
+        ) {
+            prefs.padDeadZone = deadZones[it]
+            applyLook()
+        })
+        // And the share of a right stick and the gyroscope while aiming; the finger's is above.
+        val padShares = (25..150 step 5).toList()
+        rows.add(GameMenu.Choice(
+            getString(R.string.menu_pad_aiming), padShares.map { getString(R.string.menu_percent, it) },
+            nearest(padShares, (prefs.padAiming * 100f).roundToInt()),
+        ) {
+            prefs.padAiming = padShares[it] / 100f
             applyLook()
         })
         // Read by the on-screen pad as each touch comes up.
@@ -2330,6 +2448,7 @@ class GameActivity : PadActivity(), NativeListener {
     private var newSocial: (() -> SocialClient)? = null
 
     /** The connection, while somebody sees the game or it is kept for others. */
+    @Volatile
     private var social: SocialClient? = null
 
     /** What the menu shows of it, and the private lobby's code, which needs no friends server. */
@@ -2342,23 +2461,33 @@ class GameActivity : PadActivity(), NativeListener {
         }
     }
 
+    /** Gamer cards and the achievements on the friends server; null while friends are off or the game plays without a server. */
+    @Volatile
+    private var cloud: SocialCloud? = null
+
     private fun startSocial() {
+        startCloud()
         if (!hasNetwork || prefs.networkBackend == "none") return
-        socialPages = SocialPages(this, menu, NativeSocialGame, ::askCode) {
-            android.widget.Toast.makeText(this, it, android.widget.Toast.LENGTH_LONG).show()
-        }
+        val say = { line: String -> android.widget.Toast.makeText(this, line, android.widget.Toast.LENGTH_LONG).show() }
+        socialPages = SocialPages(this, menu, NativeSocialGame, ::askCode, say, cloud, ::askText)
         if (!prefs.social || prefs.networkBackend != "server") return
         val server = SocialClient.address(prefs.socialAddress) ?: return
-        val app = applicationContext
-        // A game that never answers is asked three times, and then not waited for.
-        var asked = 0
-        val identity = {
-            SocialIdentity.load(SocialKeyProvider.keyFile(app)) { SocialKeyProvider.fromSibling(app, patient = ++asked <= 3) }
-        }
+        val identity = SocialKeyProvider.identity(applicationContext)
         newSocial = {
-            SocialClient(server, identity, prefs.playerName, prefs.playerNameChosen, NativeSocialCore, after = lastSocial)
+            SocialClient(
+                server, identity, prefs.playerName, prefs.playerNameChosen, NativeSocialCore, after = lastSocial,
+                connected = { cloud?.connected() },
+            )
         }
         connectSocial(true)
+    }
+
+    /** A run without friends (a campaign) still sends what is earned in it, for a player who has signed in before. */
+    private fun startCloud() {
+        if (!prefs.social || prefs.networkBackend != "server") return
+        val own = if (hasNetwork) null else SocialSession.ofPlayer(applicationContext, prefs) ?: return
+        cloud = SocialCloud({ own ?: social?.session }, { AchievementLines.read(this, prefs.gameDirectory) })
+        if (own != null) cloud?.sync()
     }
 
     /** A game nobody sees and nobody waits for is not online: its friends are not told it is, and the phone can sleep. */
@@ -2377,16 +2506,32 @@ class GameActivity : PadActivity(), NativeListener {
                 android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             filters = arrayOf(android.text.InputFilter.LengthFilter(20))
         }
+        askIn(code, title, getString(message)) { if (it.isNotEmpty()) typed(it) }
+    }
+
+    /** The player changes a text of his gamer card, or empties it. */
+    private fun askText(title: Int, now: String, most: Int, typed: (String) -> Unit) {
+        val field = EditText(this).apply {
+            isSingleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            filters = arrayOf(android.text.InputFilter.LengthFilter(most))
+            setText(now)
+            setSelection(text.length)
+        }
+        askIn(field, title, getString(R.string.card_ask, most)) { if (it != now) typed(it) }
+    }
+
+    private fun askIn(field: EditText, title: Int, message: String, typed: (String) -> Unit) {
         val margin = (20 * resources.displayMetrics.density).toInt()
         val frame = FrameLayout(this).apply {
             setPadding(margin, margin / 4, margin, 0)
-            addView(code)
+            addView(field)
         }
         PadScreens.dialog(this)
             .setTitle(title)
             .setMessage(message)
             .setView(frame)
-            .setPositiveButton(android.R.string.ok) { _, _ -> code.text.toString().trim().let { if (it.isNotEmpty()) typed(it) } }
+            .setPositiveButton(android.R.string.ok) { _, _ -> typed(field.text.toString().trim()) }
             .setNegativeButton(R.string.cancel, null)
             .setOnDismissListener { goFullscreen() }
             .show()
@@ -2469,6 +2614,8 @@ class GameActivity : PadActivity(), NativeListener {
             val text = try {
                 val n = cheat(savesDir())
                 getString(R.string.cheats_done, getString(label), n)
+            } catch (e: Cheats.NoStatsYet) {
+                getString(R.string.cheats_no_stats)
             } catch (e: Throwable) {
                 getString(R.string.cheats_failed, e.message ?: "")
             }
@@ -2523,6 +2670,24 @@ class GameActivity : PadActivity(), NativeListener {
         if (swapInUse.changedTo(on)) faceButtonsChangedOver()
     }
 
+    private fun setFlipPadTriggers(on: Boolean) {
+        prefs.flipPadTriggers = on
+        if (pads.flipTriggers != on) {
+            pads.flipTriggers = on
+            pads.releaseLayout()
+            padLog("input: controllers' bumpers and triggers ${if (on) "flipped (L1/R1 aim/fire)" else "default"}")
+        }
+    }
+
+    private fun setTacticalPadLayout(on: Boolean) {
+        prefs.tacticalPadLayout = on
+        if (pads.tacticalLayout != on) {
+            pads.tacticalLayout = on
+            pads.releaseLayout()
+            padLog("input: controllers' tactical layout (B <-> R3) ${if (on) "on" else "off"}")
+        }
+    }
+
     /**
      * The swap is not what the last key was given with: no button stays held under its old name (a stick or a
      * trigger held through it is the same under both and stays), and the log names each button again.
@@ -2563,6 +2728,7 @@ class GameActivity : PadActivity(), NativeListener {
     private fun setGamepad(on: Boolean) {
         prefs.gamepadEnabled = on
         pads.setEnabled(on)
+        if (!on && rumble.touched()) driveRumble()
     }
 
     private fun setStats(on: Boolean) {
@@ -2645,7 +2811,7 @@ class GameActivity : PadActivity(), NativeListener {
         overlay.editing = true
         overlay.select(null)
         applyMenuButton()
-        if (editPanel == null) editPanel = EditPanel()
+        if (editPanel == null) editPanel = newEditor()
         editPanel?.attach()
         syncAway()
     }
@@ -2660,136 +2826,8 @@ class GameActivity : PadActivity(), NativeListener {
         goFullscreen()
     }
 
-    /**
-     * The editor's own strip along the bottom. Everything on it acts on
-     * whichever control is selected; dragging and pinching happen on the
-     * control itself.
-     */
-    private inner class EditPanel {
-        private val view: View = layoutInflater.inflate(R.layout.edit_panel, root, false)
-        private val title: TextView = view.findViewById(R.id.edit_title)
-        private val sizeRow: View = view.findViewById(R.id.edit_size_row)
-        private val size: SeekBar = view.findViewById(R.id.edit_size)
-        private val opacity: SeekBar = view.findViewById(R.id.edit_opacity)
-        private val visible: SwitchCompat = view.findViewById(R.id.edit_visible)
-        private val toggle: SwitchCompat = view.findViewById(R.id.edit_toggle)
-        private val snap: SwitchCompat = view.findViewById(R.id.edit_snap)
-        private var current: ControlElement? = null
-        private var attached = false
-
-        init {
-            size.max = 100
-            opacity.max = 100
-            size.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
-                    if (!fromUser) return
-                    val element = current ?: return
-                    element.sizeDp = ControlLayout.MIN_SIZE_DP +
-                        (ControlLayout.MAX_SIZE_DP - ControlLayout.MIN_SIZE_DP) * (value / 100f)
-                    overlay.refresh()
-                }
-
-                override fun onStartTrackingTouch(bar: SeekBar) = Unit
-                override fun onStopTrackingTouch(bar: SeekBar) {
-                    overlay.layout.save(this@GameActivity)
-                }
-            })
-            opacity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
-                    if (!fromUser) return
-                    val element = current ?: return
-                    element.alpha = (value / 100f).coerceIn(0.05f, 1f)
-                    overlay.refresh()
-                }
-
-                override fun onStartTrackingTouch(bar: SeekBar) = Unit
-                override fun onStopTrackingTouch(bar: SeekBar) {
-                    overlay.layout.save(this@GameActivity)
-                }
-            })
-            visible.setOnCheckedChangeListener { _, checked ->
-                val element = current ?: return@setOnCheckedChangeListener
-                element.visible = checked
-                overlay.refresh()
-                overlay.layout.save(this@GameActivity)
-            }
-            toggle.setOnCheckedChangeListener { _, checked ->
-                val element = current ?: return@setOnCheckedChangeListener
-                element.toggle = checked
-                overlay.layout.save(this@GameActivity)
-            }
-            snap.setOnCheckedChangeListener { _, checked -> overlay.snapToGrid = checked }
-            view.findViewById<Button>(R.id.edit_reset_one).setOnClickListener {
-                val element = current ?: return@setOnClickListener
-                overlay.layout.reset(element.id)
-                overlay.select(overlay.layout.find(element.id))
-                overlay.refresh()
-                overlay.layout.save(this@GameActivity)
-            }
-            view.findViewById<Button>(R.id.edit_reset_all).setOnClickListener {
-                PadScreens.dialog(this@GameActivity)
-                    .setTitle(R.string.reset_all)
-                    .setMessage(R.string.reset_all_explained)
-                    .setNegativeButton(R.string.cancel, null)
-                    .setPositiveButton(R.string.reset) { _, _ ->
-                        overlay.layout.resetAll()
-                        overlay.select(null)
-                        overlay.refresh()
-                        overlay.layout.save(this@GameActivity)
-                    }
-                    .show()
-            }
-            view.findViewById<Button>(R.id.edit_done).setOnClickListener { endEditing(save = true) }
-        }
-
-        fun attach() {
-            if (attached) return
-            root.addView(
-                view,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.BOTTOM,
-                )
-            )
-            attached = true
-            show(null)
-        }
-
-        fun detach() {
-            if (!attached) return
-            root.removeView(view)
-            attached = false
-        }
-
-        fun show(element: ControlElement?) {
-            current = element
-            if (element == null) {
-                title.setText(R.string.edit_pick_one)
-                sizeRow.visibility = View.VISIBLE
-                size.isEnabled = false
-                opacity.isEnabled = false
-                visible.isEnabled = false
-                toggle.isEnabled = false
-                return
-            }
-            // The look area has no size or opacity: it can be moved to the
-            // other half, or switched off.
-            val drawn = element.adjustable
-            title.text = getString(if (drawn) R.string.edit_selected else R.string.edit_selected_fixed, element.label)
-            sizeRow.visibility = if (drawn) View.VISIBLE else View.GONE
-            size.isEnabled = drawn
-            opacity.isEnabled = drawn
-            visible.isEnabled = true
-            toggle.isEnabled = element.kind == ControlKind.BUTTON || element.kind == ControlKind.TRIGGER
-            size.progress = (
-                (element.sizeDp - ControlLayout.MIN_SIZE_DP) /
-                    (ControlLayout.MAX_SIZE_DP - ControlLayout.MIN_SIZE_DP) * 100f
-                ).roundToInt().coerceIn(0, 100)
-            opacity.progress = (element.alpha * 100f).roundToInt().coerceIn(0, 100)
-            visible.isChecked = element.visible
-            toggle.isChecked = element.toggle
-        }
-    }
+    private fun newEditor() =
+        ControlEditor(this, root, overlay, save = { overlay.layout.save(this) }, done = { endEditing(save = true) })
 
     // ---- input ------------------------------------------------------------------------
 
@@ -2842,6 +2880,7 @@ class GameActivity : PadActivity(), NativeListener {
                 logFaceButton(event, key)
                 return true
             }
+            if (kbm.onKey(event)) return true
         }
         return super.dispatchKeyEvent(event)
     }
@@ -2850,6 +2889,7 @@ class GameActivity : PadActivity(), NativeListener {
         if (started && !overlay.editing) {
             if (menu.isOpen) return menu.onMotion(event) || super.onGenericMotionEvent(event)
             if (pads.onMotion(event)) return true
+            if (kbm.onMouseMotion(event, canCapture = !help.isOpen)) return true
         }
         // A stick or a hat the game did not take must not become Android's D-pad keys in the game (UntakenMotion).
         if (untakenMotionDropped(event)) return true
@@ -2871,12 +2911,17 @@ class GameActivity : PadActivity(), NativeListener {
         inFront = true
         goFullscreen()
         if (!started) return
+        // Settings has the same editor, in the launcher's process: what it saved meanwhile is taken up.
+        val talk = overlay.layout.find("talk")?.visible ?: false
+        overlay.layout = ControlLayout.load(this).apply { find("talk")?.visible = talk }
+        if (overlay.editing) overlay.select(null)
         syncAway()
     }
 
     override fun onPause() {
         super.onPause()
         inFront = false
+        kbm.release()
         if (!started) return
         syncAway()
         overlay.layout.save(this)
@@ -2951,9 +2996,8 @@ class GameActivity : PadActivity(), NativeListener {
         overlay.releaseEverything()
         gyro.listen(false)
         // A vibration the game was holding stops with it.
-        rumble.reset()
+        rumble.stop()
         handler.removeCallbacks(rumbleTick)
-        try { vibrator?.cancel() } catch (_: Throwable) {}
         handler.removeCallbacks(statsTick)
         handler.removeCallbacks(socialTick)
     }
@@ -2977,7 +3021,7 @@ class GameActivity : PadActivity(), NativeListener {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) goFullscreen()
+        if (hasFocus) goFullscreen() else kbm.release()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -2987,16 +3031,9 @@ class GameActivity : PadActivity(), NativeListener {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        // The texture cache is the only thing here big enough to be worth
-        // giving back, and it can rebuild what it drops
-        // (runtime/android/perf.cpp).
-        // UI_HIDDEN (20) says the window went away, not that memory is
-        // short, and it arrives on every switch away. It is passed on so the
-        // runtime can say so in the log, but the levels that mean pressure
-        // while running are RUNNING_LOW and RUNNING_CRITICAL.
-        if (NativeBridge.isLoaded() && level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            NativeBridge.nativeTrimMemory(level)
-        }
+        // What the runtime gives back it can rebuild: textures, the staging
+        // of their uploads, shaders no draw has taken (android/perf.cpp).
+        if (MemoryTrim.tellsRuntime(level, NativeBridge.isLoaded())) NativeBridge.nativeTrimMemory(level)
     }
 
     override fun onDestroy() {
@@ -3011,6 +3048,7 @@ class GameActivity : PadActivity(), NativeListener {
         pads.stopListening()
         NativeBridge.listener = null
         connectSocial(false)
+        cloud?.stop()
         if (started && !isChangingConfigurations) {
             // The activity is going for good: the run goes with it.
             GameService.stop(this)
@@ -3025,29 +3063,16 @@ class GameActivity : PadActivity(), NativeListener {
         if (!prefs.vibration || user != 0) return
         // The runtime calls only on a change; how often the vibration
         // changes with it is RumbleMotor's.
-        val strength = max(lowFrequency, highFrequency)
         handler.post {
-            rumble.set(SystemClock.uptimeMillis(), strength)
+            rumble.set(SystemClock.uptimeMillis(), lowFrequency, highFrequency)
             driveRumble()
         }
     }
 
-    // On the main thread: what RumbleMotor says to do now, and a call back
-    // for when it next has something to do.
+    // On the main thread: what is due now, and a call back for when something next is.
     private fun driveRumble() {
-        val device = vibrator ?: return
-        val action = rumble.poll(SystemClock.uptimeMillis())
-        try {
-            when {
-                action == RumbleMotor.CANCEL -> device.cancel()
-                action > 0 -> device.vibrate(VibrationEffect.createOneShot(RumbleMotor.ONE_SHOT_MILLIS, action))
-            }
-        } catch (_: Throwable) {
-            // A phone that refuses to vibrate is not a reason to stop
-            // playing.
-        }
+        val next = rumble.drive(SystemClock.uptimeMillis())
         handler.removeCallbacks(rumbleTick)
-        val next = rumble.nextAt()
         if (next != RumbleMotor.NOT_YET) handler.postAtTime(rumbleTick, next)
     }
 
@@ -3136,6 +3161,7 @@ class GameActivity : PadActivity(), NativeListener {
         val popup = prefs.achievementPopups
         val sound = prefs.achievementSound
         android.util.Log.i("achievement", "$id earned: popup ${if (popup) "on" else "off"}, sound ${if (sound) "on" else "off"}")
+        cloud?.sync()
         if (!popup && !sound) return
         val folder = Achievements.folder(prefs.gameDirectory)
         achievementWork.execute {
@@ -3164,6 +3190,10 @@ class GameActivity : PadActivity(), NativeListener {
 
         /** How often the menu's friends page and the news are looked at. */
         private const val SOCIAL_TICK_MS = 1_000L
+
+        /** How often the phone's heat is read, and how often its headroom is logged, in ticks of half a second (watchHeat). */
+        private const val HEAT_EVERY_TICKS = 20
+        private const val HEAT_LOG_TICKS = 120
 
         /** The run's last connection to the friends server, which the next one waits for; it may be an earlier activity's. */
         private var lastSocial: SocialClient? = null

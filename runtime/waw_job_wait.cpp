@@ -15,9 +15,8 @@
 // own check refused for now), and the threads that help with jobs while they
 // wait for one (sub_8242CCA8) are left as they are.
 //
-// The multiplayer's executable has the same loop, and has its lap hooked for
-// one thing only: a game that is held (runtime/away.h) holds its workers at
-// the first line of a lap, in both executables. Without that the multiplayer's
+// A game that is held (runtime/away.h) holds its workers at the first line of
+// a lap, in both executables. Without that, and without the wait above, the multiplayer's
 // two workers went round at 99% of a core each for as long as the game was
 // held, in a match, and in the menu after leaving it, with the screen off
 // (AYN Thor, 6 December 2026); the campaign's stopped only because its idle
@@ -125,9 +124,20 @@ GUEST_HOOK(T_Job_WorkerLap)
 // What the waiting thread needs is then not going to be done until the game is back, and it went round at 100% of
 // a core for the whole of the hold (Semper Fi's village, the main thread alone, the screen off, an AYN Thor).
 // Stopped here, it waits where the others are stopped.
+//
+// The render back end waits here for the graphics chip to retire every frame (T_JOB_UNTIL_RETIRED), which no job of
+// the title's brings nearer: with nothing to help with, it went round at 93% of a core in a menu held to 30 frames a
+// second (an AYN Thor). A round that found neither yields there, and sleeps where the title's yields do
+// (kernel::Yield).
 GUEST_HOOK(T_Job_Help)
 {
     kernel::HoldWhileAway();
+#ifdef T_JOB_UNTIL_RETIRED
+    const uint32_t predicate = ctx.r3.u32;
     GUEST_ORIG(T_Job_Help)(ctx, base);
+    if (predicate == T_JOB_UNTIL_RETIRED && !ctx.r3.u32) kernel::Yield();
+#else
+    GUEST_ORIG(T_Job_Help)(ctx, base);
+#endif
 }
 #endif

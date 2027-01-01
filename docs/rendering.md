@@ -405,7 +405,7 @@ arena held, which nothing reads.
 |---|---|
 | 0 | nothing |
 | 1 | every texture and sampler, bound once per command buffer |
-| 2 | the arena as dwords and as vec4, bound once per command buffer; where a pixel shader's float constants are a uniform block ([shaders.md](shaders.md#the-module-interface)), bound again at a draw whose pixel constants are others than the last's; where a stage's shaders read the arena as texels, the slot's share twice more as texel buffer views |
+| 2 | the arena as dwords and as vec4, bound once per command buffer; where a pixel shader's float constants are a uniform block ([shaders.md](shaders.md#the-module-interface)), bound again at a draw whose pixel constants are others than the last's, except on an Adreno 6xx under Turnip, where push constants say which part of the share they are in; where a stage's shaders read the arena as texels, the slot's share twice more as texel buffer views |
 
 A draw's record says where each of its five constant blocks is in the arena
 ([shaders.md](shaders.md#the-module-interface)). Consecutive draws whose
@@ -719,7 +719,13 @@ destination address, and a texture fetch of that address binds the image.
   an outline is drawn without it and no frame is drawn with an older frame's.
   The depth's three bytes (alpha, red, green on the console) are not there:
   nothing known reads them. A title that never fetches a depth copy so pays
-  nothing, and Advanced Warfare pays in the frames that draw an outline.
+  nothing, and Advanced Warfare pays in the frames that draw an outline;
+  Ghosts and Black Ops III fetch one so in a few hundred frames of a bot
+  match. Black Ops II reads the blue in every frame of play (its lighting,
+  depth of field and last pass), and there the copy took 1.3 ms of an Adreno
+  650's 18 a frame, for no difference found in the picture, so that title does
+  without (`stencilcopy::On`; `MW2_STENCIL_COPY=1` makes it): its fetch reads
+  the depth's view.
 - **The frame** is the front buffer the swap packet names (`PM4_XE_SWAP`, which
   `VdSwap` writes): a resolve destination like any other. At the swap its
   newest copy is blitted into one of four present images, run through the
@@ -922,12 +928,13 @@ the cheaper picture for a GPU that the scene's pixels hold back: both titles
 on an Adreno 6xx under Android start with 832x480
 ([android.md](android.md#adreno-6xx-snapdragon-865-class)). Modern Warfare 3
 takes the scene through the same function (`R_VideoSizes`, found in both its
-executables by its instructions); its frame keeps the console's size.
+executables by its instructions), and a frame of another shape through its own
+`R_SetVidConfig`, the same in both.
 
 **Pictures made for 16:9.** A cinematic is letterboxed by the title itself:
 `R_DrawCinematicLetterboxed` draws the 16:9 video whole, as wide as the frame,
 between black bars above and below. It has no bars for the sides, so over a
-frame wider than 16:9 (Modern Warfare 2's Ultrawide) it would pull the video
+frame wider than 16:9 (Modern Warfare 2's and 3's Ultrawide) it would pull the video
 out to the frame's edges, 1.25 times too wide at 20:9. There the hook on it
 (`T_R_Cinematic_DrawLetterboxed`, `render_size.cpp`) gives its three pictures
 other places: the video as tall as the frame, in its own shape, in the middle,
@@ -935,8 +942,8 @@ and a black bar of whole pixels at each side (`render::FilmPicture`; 128 at
 each side of the 1280x576 frame, `tests/film_place_test.cpp`). Every film goes
 through that one function: the logos, a mission's loading film, a cutscene, a
 film a level plays over the whole screen. Modern Warfare 2's campaign and the
-disc's multiplayer have the hook; the updated multiplayer executable was not
-at hand to find the function in, and stretches a film still. The same function
+disc's multiplayer and both of Modern Warfare 3's executables have the hook;
+Modern Warfare 2's updated multiplayer executable was not at hand to find the function in, and stretches a film still. The same function
 is called with no film (the low byte of its first argument clear) to fade the
 letterbox's two bars out over the scene after one; that call is left as the
 title draws it, bars of no height on such a frame, so no black fades over the

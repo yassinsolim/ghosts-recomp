@@ -4,6 +4,7 @@
 #include "next_title.h"
 #include "spawn.h"
 #include "../log.h"
+#include "../game_name.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -25,7 +26,7 @@
 #ifdef MW2_HAVE_XEX_PATCHER
 #include <xex_patcher.h>
 #endif
-#if defined(AW_TITLE_TU17) || defined(BO3_TITLE) || defined(BO2_TITLE_TU18)
+#if defined(AW_TITLE_TU17) || defined(COD4_TU4) || defined(BO3_TITLE) || defined(WAW_TU7) || defined(BO2_TITLE_TU18)
 #include "../kernel/kernel.h"
 #endif
 #ifdef MW2_ANDROID
@@ -96,7 +97,7 @@ namespace
         LOGE("%s", text.c_str());
         std::fprintf(stderr, "%s\n", text.c_str());
 #ifdef MW2_USE_SDL
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Modern Warfare 2", text.c_str(), nullptr);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, kGameName, text.c_str(), nullptr);
 #endif
 #ifdef MW2_ANDROID
         android::SetStatus(text.c_str());
@@ -142,6 +143,12 @@ namespace
     // pressings (base versions 0x10 and 0x15) make the same image and differ
     // in the header.
     constexpr const char* kUpdateImageSha256 = "9112629a870d860e17f4f30abe3c1c60ae2919d9697e58ddf12552ab74efaf55";
+#elif defined(COD4_TITLE)
+    // The image of Call of Duty 4's multiplayer as title update 4 makes it,
+    // the one cod4mptu4 is recompiled from (docs/title-updates.md). The
+    // update's default.xexp changes the campaign's header alone: its image
+    // is the disc's, so the campaign has no build of the update.
+    constexpr const char* kUpdateImageSha256 = "6c58f02231ca9f42107d1c31465827c0f80313f1dba1e924830c3ad4934ef4a9";
 #elif defined(BO3_TITLE_ZM)
     // Black Ops III's two executables as title update 5 makes them, which
     // are the only ones recompiled: the disc's own refuse the fastfiles the
@@ -155,9 +162,15 @@ namespace
     constexpr const char* kUpdateImageSha256 = "edc4b04b2eb536718af3bf6e25704527e8971be8ac5252bd4881bc146c90d609";
 #elif defined(BO2_TITLE_TU18)
     constexpr const char* kUpdateImageSha256 = "a87f13b196f5170e48b925a9fa0ed707de488a143a625e04860e4d70ebf70813";
+#elif defined(WAW_TU7) && defined(WAW_TITLE_MP)
+    // World at War's two executables as title update 7 makes them
+    // (docs/WAW-BRINGUP.md).
+    constexpr const char* kUpdateImageSha256 = "9463e1e3b4f36e67044e3ec51c98ce2d64f67405f3167385384d194a9940d9e8";
+#elif defined(WAW_TU7)
+    constexpr const char* kUpdateImageSha256 = "ce74b2f5970ed1ed1c0a0021e880436d38c8ebbb6f1a7a3d1d8ab3c360fe6371";
 #endif
 
-#if defined(AW_TITLE_TU17) || defined(BO3_TITLE) || defined(BO2_TITLE_TU18)
+#if defined(AW_TITLE_TU17) || defined(COD4_TU4) || defined(BO3_TITLE) || defined(WAW_TU7) || defined(BO2_TITLE_TU18)
 #define MW2_UPDATE_MADE_EXECUTABLE 1
     // The patch the update's package is asked for, and what the player is
     // told of it, by title.
@@ -183,6 +196,24 @@ namespace
     constexpr const char* kUpdateUnfit =
         "No title update in the dlc folder fits this disc: Black Ops III needs the newest title update, the file named tu00000005_00000000 that is exactly 116,740,096 bytes"
         " (every update has that name and an older one cannot be used; copy Content\\0000000000000000\\4156091D\\000B0000 from a console that has the newest update).";
+#elif defined(WAW_TU7)
+#if defined(WAW_TITLE_MP)
+    constexpr const char* kUpdatePatch = "default_mp.xexp";
+#else
+    constexpr const char* kUpdatePatch = "default.xexp";
+#endif
+    constexpr const char* kUpdateName = "title update 7";
+    constexpr const char* kUpdateMissing = "World at War with title update 7 needs the update's package, and none is in the dlc folder (docs/title-updates.md).";
+    constexpr const char* kUpdateUnfit =
+        "No title update in the dlc folder fits this disc: World at War needs title update 7 as it was made"
+        " for your disc (copy Content\\0000000000000000\\4156081C\\000B0000 from the console the disc was played on).";
+#elif defined(COD4_TU4)
+    constexpr const char* kUpdatePatch = "default_mp.xexp";
+    constexpr const char* kUpdateName = "title update 4";
+    constexpr const char* kUpdateMissing = "The multiplayer with title update 4 needs the update's package, and none is in the dlc folder (docs/title-updates.md).";
+    constexpr const char* kUpdateUnfit =
+        "No title update in the dlc folder fits this disc: this multiplayer is title update 4's as it was made"
+        " for the USA/Europe disc (copy Content\\0000000000000000\\415607E6\\000B0000 from the console the disc was played on).";
 #else
     constexpr const char* kUpdatePatch = "default_mp.xexp";
     constexpr const char* kUpdateName = "title update 17";
@@ -263,25 +294,20 @@ namespace
 #ifdef MW3_TITLE
 #if defined(BO3_TITLE)
     constexpr uint32_t kTitleId = 0x4156091D;
-    constexpr const char* kTitleName = "Call of Duty: Black Ops III";
 #elif defined(GHOSTS_TITLE)
     constexpr uint32_t kTitleId = 0x415608FC;
-    constexpr const char* kTitleName = "Call of Duty: Ghosts";
 #elif defined(AW_TITLE)
     constexpr uint32_t kTitleId = 0x41560914;
-    constexpr const char* kTitleName = "Call of Duty: Advanced Warfare";
 #elif defined(COD4_TITLE)
     constexpr uint32_t kTitleId = 0x415607E6;
-    constexpr const char* kTitleName = "Call of Duty 4: Modern Warfare";
 #elif defined(WAW_TITLE)
     constexpr uint32_t kTitleId = 0x4156081C;
-    constexpr const char* kTitleName = "Call of Duty: World at War";
+#elif defined(BO2_TITLE)
+    constexpr uint32_t kTitleId = 0x415608C3;
 #elif defined(BO1_TITLE)
     constexpr uint32_t kTitleId = 0x41560855;
-    constexpr const char* kTitleName = "Call of Duty: Black Ops";
 #else
     constexpr uint32_t kTitleId = 0x415608CB;
-    constexpr const char* kTitleName = "Modern Warfare 3";
 #endif
 #ifdef MW2_BOTH_TITLES
     // The app that carries both titles: one install puts both of the disc's
@@ -312,7 +338,6 @@ namespace
 #endif
 #else
     constexpr uint32_t kTitleId = 0x41560817;
-    constexpr const char* kTitleName = "Modern Warfare 2";
     // The app that carries both titles needs both, as Modern Warfare 3's
     // does; an app of one title takes the other's executable when the disc
     // has it and does without when not.
@@ -341,23 +366,23 @@ namespace
             return name + " is not an Xbox 360 executable.";
         char text[320];
         if (info.titleId != kTitleId)
-            std::snprintf(text, sizeof(text), "This is not %s (title %08X).", kTitleName, info.titleId);
+            std::snprintf(text, sizeof(text), "This is not %s (title %08X).", kGameName, info.titleId);
         else
 #if defined(MW3_TITLE)
             std::snprintf(text, sizeof(text),
                           "This is %s, but not a disc this build was made from (executable "
                           "version %u). Install from an image of the retail disc itself.",
-                          kTitleName, info.version);
+                          kGameName, info.version);
 #elif defined(MW2_VERSION_TU0)
             std::snprintf(text, sizeof(text),
                           "This is %s, but not the version this build was made from "
                           "(executable version %u, expected the disc's 10). A title update cannot be "
-                          "used: install from an image of the disc itself.", kTitleName, info.version);
+                          "used: install from an image of the disc itself.", kGameName, info.version);
 #else
             std::snprintf(text, sizeof(text),
                           "This is %s, but not the disc this build installs from "
                           "(executable version %u, expected the disc's 10). Install from an image of "
-                          "the disc itself; the update is applied afterwards.", kTitleName, info.version);
+                          "the disc itself; the update is applied afterwards.", kGameName, info.version);
 #endif
         return text;
     }
@@ -671,7 +696,7 @@ namespace
                 if (kEveryTitleNeeded || std::string(title.xex) == kXex)
                 {
                     error = std::string("There is no ") + title.xex + " in " + Utf8(from) +
-                            ": it is not a " + kTitleName + " disc.";
+                            ": it is not a " + kGameName + " disc.";
                     return false;
                 }
                 continue;
@@ -746,7 +771,7 @@ namespace
         const std::vector<Wanted> wanted = LanguageFilesOf(*source);
         if (!installDisc || wanted.empty())
         {
-            error = Utf8(from) + " is not the install disc of " + kTitleName + ": it has none of its language folders.";
+            error = Utf8(from) + " is not the install disc of " + kGameName + ": it has none of its language folders.";
             return false;
         }
         std::error_code ec;
@@ -913,7 +938,7 @@ namespace install
 #endif
     }
 
-#if (defined(AW_TITLE) || defined(BO3_TITLE) || defined(BO2_TITLE)) && defined(MW2_HAVE_XEX_PATCHER)
+#if (defined(AW_TITLE) || defined(COD4_TITLE) || defined(BO3_TITLE) || defined(BO2_TITLE)) && defined(MW2_HAVE_XEX_PATCHER)
     // The patcher's own word for what it returned, for the log.
     const char* PatcherResultName(XexPatcher::Result result)
     {
@@ -955,6 +980,14 @@ namespace install
             ? "c30f6d88a19390dea7515442289d42188b866e327098eddede1785ec536c86f8"
             : "1368d16af20790dd735b82edf700fdf2dfacdbb42f4755fc55f62938fd31d454";
         const char* update = "the newest title update";
+#elif defined(WAW_TITLE)
+        const char* expected = name == "default_mp.xex"
+            ? "9463e1e3b4f36e67044e3ec51c98ce2d64f67405f3167385384d194a9940d9e8"
+            : "ce74b2f5970ed1ed1c0a0021e880436d38c8ebbb6f1a7a3d1d8ab3c360fe6371";
+        const char* update = "title update 7";
+#elif defined(COD4_TITLE)
+        const char* expected = kUpdateImageSha256;
+        const char* update = "title update 4";
 #else
         const char* expected = kUpdateImageSha256;
         const char* update = "title update 17";

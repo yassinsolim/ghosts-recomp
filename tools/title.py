@@ -47,6 +47,12 @@ COD4 = dict(xex="cod4/tu0/default.xex", image="cod4/tu0/default.pe", ppc="ppc_co
 COD4MP = dict(xex="cod4/tu0/default_mp.xex", image="cod4/tu0/default_mp.pe", ppc="ppc_cod4_mp",
               toml="config/COD4MP.toml", tables="config/cod4mp_switch_tables.toml", build="build-cod4mp",
               syms="config/cod4mp_symbols.txt")
+# Call of Duty 4's multiplayer as title update 4 makes it of the USA/Europe
+# disc's (docs/title-updates.md). The campaign has no second executable: the
+# update changes its header alone, the image is the disc's.
+COD4MPTU4 = dict(xex="cod4/tu4/default_mp.xex", image="cod4/tu4/default_mp.pe", ppc="ppc_cod4_mp_tu4",
+                 toml="config/COD4MP.tu4.toml", tables="config/cod4mp_switch_tables.tu4.toml",
+                 build="build-cod4mptu4", syms="config/cod4mptu4_symbols.txt")
 # Call of Duty: Advanced Warfare's campaign and its multiplayer (default.pe and
 # default_mp.pe, the S1 engine as High Moon built it for the Xbox 360), the game
 # disc's executables (docs/AW-BRINGUP.md).
@@ -84,6 +90,14 @@ WAW = dict(xex="waw/tu0/default.xex", image="waw/tu0/default.pe", ppc="ppc_waw",
 WAWMP = dict(xex="waw/tu0/default_mp.xex", image="waw/tu0/default_mp.pe", ppc="ppc_waw_mp",
              toml="config/WAWMP.toml", tables="config/wawmp_switch_tables.toml", build="build-wawmp",
              syms="config/wawmp_symbols.txt")
+# And the same as title update 7 makes them (the update's default.xexp and default_mp.xexp applied to the
+# disc's executables, docs/title-updates.md), which know the three map packs.
+WAWTU7 = dict(xex="waw/tu7/default.xex", image="waw/tu7/default.pe", ppc="ppc_waw_tu7",
+              toml="config/WAW.tu7.toml", tables="config/waw_switch_tables.tu7.toml", build="build-wawtu7",
+              syms="config/wawtu7_symbols.txt")
+WAWMPTU7 = dict(xex="waw/tu7/default_mp.xex", image="waw/tu7/default_mp.pe", ppc="ppc_waw_mp_tu7",
+                toml="config/WAWMP.tu7.toml", tables="config/wawmp_switch_tables.tu7.toml", build="build-wawmptu7",
+                syms="config/wawmptu7_symbols.txt")
 # Call of Duty: Black Ops' campaign with its Zombies (default.xex) and its
 # multiplayer (default_mp.xex), Treyarch's engine, the disc's executables
 # (docs/BO1-BRINGUP.md).
@@ -137,6 +151,7 @@ TITLES["mw3"] = MW3
 TITLES["mw3mp"] = MW3MP
 TITLES["cod4"] = COD4
 TITLES["cod4mp"] = COD4MP
+TITLES["cod4mptu4"] = COD4MPTU4
 TITLES["aw"] = AW
 TITLES["awmp"] = AWMP
 TITLES["awmp17"] = AWMP17
@@ -146,6 +161,8 @@ TITLES["waw"] = WAW
 TITLES["bo1"] = BO1
 TITLES["bo1mp"] = BO1MP
 TITLES["wawmp"] = WAWMP
+TITLES["wawtu7"] = WAWTU7
+TITLES["wawmptu7"] = WAWMPTU7
 TITLES["ghosts"] = GHOSTS
 TITLES["ghostsmp"] = GHOSTSMP
 TITLES["bo2"] = BO2

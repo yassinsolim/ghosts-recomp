@@ -31,6 +31,9 @@ const PING: u8 = 14;
 const PONG: u8 = 15;
 const FILE_ASK: u8 = 16;
 const FILE_CHUNK: u8 = 17;
+const BROWSE: u8 = 18;
+const LOBBIES: u8 = 19;
+const ENTER: u8 = 20;
 
 const ROOM: u32 = 0x1000001A;
 const WAIT_A_SEARCH: Duration = Duration::from_millis(950);
@@ -587,6 +590,50 @@ fn pages_a_long_answer_and_takes_no_more_than_asked() {
     assert_eq!(b.find(0, &[], 3).unwrap().len(), 3);
 }
 
+/// A Browse that asks for more lobbies than a page holds, and one for none:
+/// the relay answers what it may in pages that each fit a datagram.
+#[test]
+fn a_browse_that_asks_for_nothing_and_one_that_says_how_many() {
+    let relay = Relay::start(&["--sessions-per-address", "60"]);
+    let asker = Client::join(&relay);
+    let mut hosts: Vec<Client> = (0..13).map(|_| Client::join(&relay)).collect();
+    for (i, host) in hosts.iter_mut().enumerate() {
+        host.advert(i as u8 + 1, 8, &described(0, "mp_seatown", 1, 0), 1);
+    }
+    pause();
+    thread::sleep(WAIT_A_SEARCH);
+    // A body that stops before its number is dropped: the asker gets nothing.
+    asker.say(BROWSE, 0, &[0; 2]);
+    assert!(asker.expect(LOBBIES, Duration::from_millis(500)).is_none(), "a short Browse says nothing");
+    // Thirteen lobbies are three pages, the last with one.
+    let (_, rows, _) = browse(&asker, 2).unwrap();
+    assert_eq!(rows.len(), 13);
+    assert!(rows.iter().map(|row| row.0).collect::<Vec<_>>().windows(2).all(|pair| pair[0] != pair[1]), "every token its own");
+    // A lobby with absurd counts is still said as one, no larger than a byte can hold.
+    hosts[0].advert(0xB1, u32::MAX, &described(0, "mp_rust", u32::MAX, u32::MAX), 1);
+    pause();
+    thread::sleep(WAIT_A_SEARCH);
+    let (_, rows, _) = browse(&asker, 3).unwrap();
+    let said = rows.iter().find(|row| row.1 == 255).expect("the full lobby is counted as it is shown");
+    assert_eq!(said.2, 18, "its slots are what the copy says of them, not its open ones");
+}
+
+/// A Browse and an Enter are one a second each, and a Browse of another
+/// realm never names a lobby of this one.
+#[test]
+fn the_browse_of_another_title_lists_nothing_and_one_a_second_holds() {
+    let relay = Relay::start(&[]);
+    let mut mw3 = Client::join_as(&relay, MW3);
+    let other = Client::join_as(&relay, MW2);
+    let asker = Client::join_as(&relay, MW3);
+    mw3.advert(0xA1, 8, &NUMBERS, 1);
+    pause();
+    thread::sleep(WAIT_A_SEARCH);
+    assert_eq!(browse(&asker, 1).unwrap().1.len(), 1);
+    assert!(browse(&other, 1).unwrap().1.is_empty(), "another title's pages are empty");
+    assert!(browse(&asker, 2).is_none(), "one a second");
+}
+
 #[test]
 fn a_copy_gone_quiet_is_forgotten_with_its_listing() {
     let relay = Relay::start(&[]);
@@ -628,13 +675,105 @@ fn gives_the_playlists_with_chunks_lost() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The whole file a copy is given, asked for chunk by chunk as the game does.
+fn playlists_of(client: &Client) -> Vec<u8> {
+    let mut held = Vec::new();
+    loop {
+        client.say(FILE_ASK, 0, &(held.len() as u32).to_be_bytes());
+        let chunk = client.expect(FILE_CHUNK, Duration::from_secs(1)).unwrap();
+        let total = u32::from_be_bytes(chunk.body[0..4].try_into().unwrap()) as usize;
+        assert_eq!(u32::from_be_bytes(chunk.body[4..8].try_into().unwrap()) as usize, held.len());
+        held.extend(&chunk.body[8..]);
+        if held.len() >= total {
+            assert_eq!(held.len(), total);
+            return held;
+        }
+    }
+}
+
+/// The playlists files of the repository by title: the nine games', and
+/// Black Ops II's Zombies under an id no title has (a relay serves one file
+/// a title, and that title's is its multiplayer's).
+const FILES: [(u32, &str); 10] = [
+    (0x41560817, "playlists.info"),
+    (0x415608CB, "playlists_mw3.info"),
+    (0x415607E6, "playlists_cod4.info"),
+    (0x41560914, "playlists_aw.info"),
+    (0x4156091D, "playlists_bo3.info"),
+    (0x4156081C, "playlists_waw.info"),
+    (0x41560855, "playlists_bo1.info"),
+    (0x415608FC, "playlists_ghosts.info"),
+    (0x415608C3, "playlists_bo2.info"),
+    (0x0B020000, "playlists_bo2_zm.info"),
+];
+
+fn file_of(name: &str) -> Vec<u8> {
+    std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name)).unwrap()
+}
+
 #[test]
 fn says_it_has_no_playlists() {
-    let relay = Relay::start(&[]);
+    let relay = Relay::start(&["--no-playlists"]);
     let a = Client::join(&relay);
     a.say(FILE_ASK, 0, &0u32.to_be_bytes());
     let chunk = a.expect(FILE_CHUNK, Duration::from_secs(1)).unwrap();
     assert_eq!(chunk.body, [0; 8]);
+}
+
+/// What a relay started with no option serves: each game the playlists of
+/// the release the relay was built from, and a title it knows none for
+/// nothing, so that its copies keep their own.
+#[test]
+fn serves_each_title_the_release_s_playlists() {
+    let relay = Relay::start(&[]);
+    for (title, name) in &FILES[..9] {
+        let held = playlists_of(&Client::join_as(&relay, (*title, 1)));
+        assert!(held == file_of(name), "{name} is what title {title:x} gets");
+    }
+    assert!(playlists_of(&Client::join_as(&relay, (FILES[9].0, 1))).is_empty());
+    let listed = status_of(&relay)["playlists"].as_array().unwrap().len();
+    assert_eq!(listed, 9);
+}
+
+/// Every playlists file of the repository held by one relay, each given whole
+/// to its title's copies while the others' are being fetched too.
+#[test]
+fn serves_all_ten_playlists_files_at_once() {
+    let named: Vec<String> = FILES
+        .iter()
+        .map(|(title, name)| {
+            format!("{title:x}={}", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name).to_str().unwrap())
+        })
+        .collect();
+    let mut arguments = vec!["--no-playlists", "--max", "32", "--per-address", "32"];
+    for value in &named {
+        arguments.extend(["--playlists", value.as_str()]);
+    }
+    let relay = Relay::start(&arguments);
+    let status = status_of(&relay);
+    let listed = status["playlists"].as_array().unwrap();
+    assert_eq!(listed.len(), FILES.len());
+    for (title, name) in &FILES {
+        let entry = listed.iter().find(|entry| entry["title"] == format!("{title:08x}")).unwrap();
+        assert_eq!(entry["bytes"].as_u64().unwrap() as usize, file_of(name).len());
+    }
+    // Two copies of each title, all asking at the same time.
+    let relay = &relay;
+    thread::scope(|scope| {
+        let asking: Vec<_> = FILES
+            .iter()
+            .flat_map(|file| [file, file])
+            .map(|(title, name)| {
+                scope.spawn(move || {
+                    let held = playlists_of(&Client::join_as(relay, (*title, 1)));
+                    assert!(held == file_of(name), "{name} is what title {title:x} gets");
+                })
+            })
+            .collect();
+        for one in asking {
+            one.join().unwrap();
+        }
+    });
 }
 
 #[test]
@@ -890,6 +1029,156 @@ fn titles_never_meet() {
     assert_eq!(titles.iter().filter(|title| **title == "41560817").count(), 1);
 }
 
+/// A row of a Lobbies: (token, humans, slots, playing, bots, mode, map).
+type Row = (u64, u8, u8, u8, u8, String, String);
+
+fn padded(field: &[u8]) -> String {
+    let end = field.iter().position(|&byte| byte == 0).expect("NUL-padded");
+    String::from_utf8(field[..end].to_vec()).unwrap()
+}
+
+/// The whole answer to a Browse: how many play each title, the lobbies, and
+/// all its bytes.
+fn browse(client: &Client, number: u32) -> Option<(Vec<(u32, u16, u16)>, Vec<Row>, Vec<u8>)> {
+    client.say(BROWSE, 0, &number.to_be_bytes());
+    let end = Instant::now() + Duration::from_secs(1);
+    let (mut games, mut rows, mut bytes, mut total) = (vec![], std::collections::BTreeMap::new(), vec![], None);
+    while Instant::now() < end && total.is_none_or(|total| rows.len() < total) {
+        let Some(packet) = client.next(end - Instant::now()) else { continue };
+        if packet.kind != LOBBIES {
+            continue;
+        }
+        let page = &packet.body;
+        assert!(page.len() + 24 <= 1200, "a page must fit a datagram nothing splits");
+        assert_eq!((packet.peer, packet.token), (0, 0));
+        assert_eq!(u32::from_be_bytes(page[0..4].try_into().unwrap()), number);
+        let short = |at: usize| u16::from_be_bytes(page[at..at + 2].try_into().unwrap());
+        total = Some(usize::from(short(4)));
+        let (first, count, said) = (usize::from(short(6)), usize::from(short(8)), usize::from(page[10]));
+        assert_eq!(said, if first == 0 { 9 } else { 0 });
+        assert_eq!(page.len(), 12 + said * 8 + count * 72);
+        for game in page[12..12 + said * 8].chunks(8) {
+            let number = |at: usize| u16::from_be_bytes(game[at..at + 2].try_into().unwrap());
+            games.push((u32::from_be_bytes(game[0..4].try_into().unwrap()), number(4), number(6)));
+        }
+        for (i, row) in page[12 + said * 8..].chunks(72).enumerate() {
+            let token = u64::from_be_bytes(row[0..8].try_into().unwrap());
+            rows.insert(first + i, (token, row[8], row[9], row[10], row[11], padded(&row[12..44]), padded(&row[44..72])));
+        }
+        bytes.extend(page);
+    }
+    total.map(|_| (games, rows.into_values().collect(), bytes))
+}
+
+/// The one session an Enter gives, as (host, first byte of it).
+fn enter(client: &Client, token: u64, number: u32) -> Option<Vec<(u64, u8)>> {
+    let mut body = token.to_be_bytes().to_vec();
+    body.extend(number.to_be_bytes());
+    body.extend([0; 4]);
+    client.say(ENTER, 0, &body);
+    let page = client.expect(RESULTS, Duration::from_millis(500))?.body;
+    assert_eq!(u32::from_be_bytes(page[0..4].try_into().unwrap()), number);
+    Some(page[12..].chunks(88).map(|one| (u64::from_be_bytes(one[0..8].try_into().unwrap()), one[8])).collect())
+}
+
+/// A listing's numbers with what a browsing player is told of it.
+fn described(playlist: u32, map: &str, humans: u32, bots: u32) -> Vec<(u32, u32)> {
+    let mut name = [0; 20];
+    name[..map.len()].copy_from_slice(map.as_bytes());
+    let mut numbers = vec![(6, playlist)];
+    for (at, word) in name.chunks(4).enumerate() {
+        numbers.push((u32::from_be_bytes(*b"MAP0") + at as u32, u32::from_be_bytes(word.try_into().unwrap())));
+    }
+    for (id, value) in [(b"HUMN", humans), (b"SLOT", 18), (b"BOTS", bots), (b"PLAY", u32::from(!map.is_empty()))] {
+        numbers.push((u32::from_be_bytes(*id), value));
+    }
+    numbers
+}
+
+#[test]
+fn the_open_lobbies_say_what_is_played_and_nobody_s_address() {
+    let relay = Relay::start(&[]);
+    let (mut a, mut b, mut full) =
+        (Client::join_as(&relay, MW3), Client::join_as(&relay, MW3), Client::join_as(&relay, MW3));
+    let (mut other, mut later) = (Client::join_as(&relay, MW2), Client::join_as(&relay, (MW3.0, MW3.1 + 1)));
+    let asker = Client::join_as(&relay, MW3);
+    a.advert(0xA1, 8, &described(1, "mp_seatown", 2, 4), 1);
+    b.advert(0xB1, 8, &described(2, "", 3, 0), 9);
+    full.advert(0xC1, 0, &described(1, "mp_dome", 18, 0), 1);
+    other.advert(0xD1, 8, &described(1, "mp_rust", 5, 0), 1);
+    later.advert(0xE1, 8, &described(1, "mp_dome", 5, 0), 1);
+    pause();
+
+    let (games, rows, bytes) = browse(&asker, 71).unwrap();
+    let said: Vec<_> =
+        rows.iter().map(|row| (row.1, row.2, row.3, row.4, row.5.as_str(), row.6.as_str())).collect();
+    assert_eq!(
+        said,
+        [(3, 18, 0, 0, "Free-for-all", ""), (2, 18, 1, 4, "Team Deathmatch", "mp_seatown")],
+        "its own title and version, with room, the most people first"
+    );
+    assert_eq!(games[0], (MW3.0, 5, 3), "of every version, the full lobby not among them");
+    assert_eq!(games[1], (MW2.0, 1, 1));
+    assert!(games[2..].iter().all(|game| (game.1, game.2) == (0, 0)));
+
+    // Nothing in it says who or where a host is, or which session it has.
+    let holds = |what: &[u8]| bytes.windows(what.len()).any(|at| at == what);
+    assert!(!holds(&[127, 0, 0, 1]), "no address");
+    for (host, session) in [(&a, 0xA1), (&b, 0xB1)] {
+        assert!(!holds(&host.id.to_be_bytes()[2..]), "no id");
+        assert!(!holds(&host.socket.local_addr().unwrap().port().to_be_bytes()), "no port");
+        assert!(!holds(&[session; 4]), "no session");
+    }
+
+    // A host never finds its own lobby.
+    let (_, rows, _) = browse(&a, 1).unwrap();
+    assert_eq!(rows.iter().map(|row| row.1).collect::<Vec<_>>(), [3]);
+}
+
+#[test]
+fn a_token_joins_the_lobby_it_was_given_for() {
+    let relay = Relay::start(&[]);
+    let (mut a, mut b) = (Client::join_as(&relay, MW3), Client::join_as(&relay, MW3));
+    let (asker, stranger) = (Client::join_as(&relay, MW3), Client::join_as(&relay, MW2));
+    a.advert(0xA1, 8, &described(1, "mp_seatown", 2, 4), 1);
+    b.advert(0xB1, 8, &described(2, "", 3, 0), 9);
+    pause();
+    let (_, rows, _) = browse(&asker, 1).unwrap();
+    assert_ne!(rows[0].0, rows[1].0);
+    assert_eq!(enter(&asker, rows[1].0, 5), Some(vec![(a.id, 0xA1)]));
+    assert_eq!(enter(&asker, rows[0].0, 6), None, "one a second");
+    assert_eq!(enter(&stranger, rows[0].0, 7), Some(vec![]), "another title enters nothing");
+    thread::sleep(WAIT_A_SEARCH);
+    assert_eq!(enter(&asker, rows[0].0 ^ 1, 8), Some(vec![]), "nor does a token nobody was given");
+    // The lobby fills up, and then the host opens another.
+    b.advert(0xB1, 0, &described(2, "", 18, 0), 9);
+    pause();
+    thread::sleep(WAIT_A_SEARCH);
+    assert_eq!(enter(&asker, rows[0].0, 9), Some(vec![]), "a full one is not joined");
+    b.advert(0xB2, 8, &described(2, "", 1, 0), 9);
+    pause();
+    thread::sleep(WAIT_A_SEARCH);
+    assert_eq!(enter(&asker, rows[0].0, 10), Some(vec![]), "the token was for the lobby before");
+    assert!(status_of(&relay)["dropped"]["searches"].as_u64().unwrap() >= 1);
+}
+
+#[test]
+fn a_long_list_of_lobbies_comes_in_pages() {
+    let relay = Relay::start(&["--sessions-per-address", "60", "--per-address", "60"]);
+    let mut hosts: Vec<Client> = (0..14).map(|_| Client::join(&relay)).collect();
+    let asker = Client::join(&relay);
+    let (_, rows, _) = browse(&asker, 1).unwrap();
+    assert!(rows.is_empty(), "an empty list is an answer");
+    for (i, host) in hosts.iter_mut().enumerate() {
+        host.advert(i as u8 + 1, 8, &described(0, "mp_rust", i as u32 + 1, 0), 1);
+    }
+    pause();
+    assert!(browse(&asker, 2).is_none(), "one a second");
+    thread::sleep(WAIT_A_SEARCH);
+    let (_, rows, _) = browse(&asker, 3).unwrap();
+    assert_eq!(rows.iter().map(|row| row.1).collect::<Vec<_>>(), (1..=14).rev().collect::<Vec<u8>>());
+}
+
 #[test]
 fn each_title_gets_its_own_playlists() {
     let dir = std::env::temp_dir().join(format!("mw2-relay-titles-{}", std::process::id()));
@@ -908,9 +1197,14 @@ fn each_title_gets_its_own_playlists() {
         assert_eq!(total(&Client::join_as(&relay, MW2)), (100, Some(1)));
         assert_eq!(total(&Client::join_as(&relay, MW3)), (200, Some(2)));
     }
+    {
+        let relay = Relay::start(&["--no-playlists", "--playlists", &named]);
+        assert_eq!(total(&Client::join_as(&relay, MW2)), (100, Some(1)));
+        assert_eq!(total(&Client::join_as(&relay, MW3)), (0, None), "a title without a file has none");
+    }
     let relay = Relay::start(&["--playlists", &named]);
     assert_eq!(total(&Client::join_as(&relay, MW2)), (100, Some(1)));
-    assert_eq!(total(&Client::join_as(&relay, MW3)), (0, None), "a title without a file has none");
+    assert!(playlists_of(&Client::join_as(&relay, MW3)) == file_of("playlists_mw3.info"), "or the release's");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -949,6 +1243,45 @@ fn all_copies_together_send_no_faster_than_allowed() {
     let got = count(&c, FROM);
     assert!((20..=60).contains(&got), "{got} of 200 came through");
     assert!(status_of(&relay)["dropped"]["allRate"].as_u64().unwrap() >= 140);
+}
+
+/// A copy whose packets come from another address of this machine.
+fn join_from(relay: &Relay, address: &str) -> Client {
+    let socket = UdpSocket::bind((address, 0)).unwrap();
+    socket.connect(("127.0.0.1", relay.port)).unwrap();
+    let mut client =
+        Client { socket: Arc::new(socket), token: 0, id: 0, sequence: 0, search: 0, quiet: Arc::new(AtomicBool::new(false)) };
+    for _ in 0..20 {
+        client.say(HELLO, 0, &hello_body(PROTOCOL, b""));
+        match client.next(Duration::from_millis(300)) {
+            Some(Packet { kind: CHALLENGE, token, .. }) => client.token = token,
+            Some(Packet { kind: WELCOME, peer, .. }) => {
+                client.id = peer;
+                return client;
+            }
+            _ => {}
+        }
+    }
+    panic!("no answer");
+}
+
+#[test]
+fn an_address_that_floods_leaves_the_others_their_share() {
+    let relay = Relay::start(&["--total-rate", "200"]);
+    let crowd: Vec<Client> = (0..8).map(|_| Client::join(&relay)).collect();
+    let (a, b) = (join_from(&relay, "127.0.0.2"), join_from(&relay, "127.0.0.2"));
+    flood(400, AT_ONCE, |sent| crowd[sent % 8].say(ALL, 0, b"flood"), || caught_up_without_a_copy(&relay));
+    count(&b, FROM);
+    flood(64, AT_ONCE, |sent| crowd[sent % 8].say(ALL, 0, b"flood"), || caught_up_without_a_copy(&relay));
+    for _ in 0..30 {
+        a.say(TO, b.id, b"a match");
+    }
+    let mut got = 0;
+    while let Some(packet) = b.next(Duration::from_millis(300)) {
+        got += usize::from(packet.kind == FROM && packet.body == b"a match");
+    }
+    assert_eq!(got, 30, "a match between others goes on");
+    assert!(status_of(&relay)["dropped"]["allRate"].as_u64().unwrap() > 0);
 }
 
 #[test]

@@ -133,6 +133,9 @@ namespace kernel
     // for the level's loading screen by; empty before the first. For a
     // performance report (docs/perf-reports.md), which names the map and no file.
     std::string LevelAsked();
+    // Whether that is the front end of a title with a world behind its menus
+    // (Black Ops, Black Ops II).
+    bool AtFrontEnd();
     // Whether the player is in a game rather than in the menus or a lobby: a
     // session of the title's has started and not ended. A run that has made
     // no session (a campaign) plays from the first level it asks for on.
@@ -237,6 +240,13 @@ namespace kernel
     std::vector<uint8_t> SessionOffer();
     // Puts a service's id for a peer into a 36-byte XNADDR.
     void SetXnAddrPeer(void* addr36, uint64_t peer);
+    // The XSESSION_INFO, 60 bytes, a player joins a listed session with, from
+    // the 60 bytes its host listed (PublishListing, or online/demonware.cpp's
+    // own arrangement of them) and the service's id for that host.
+    void ListedSession(const uint8_t* listed60, uint64_t host, uint8_t* session60);
+    // How many people are in the Find Game lobby or match this machine hosts,
+    // and how many it takes; false when it hosts none.
+    bool HostedFindGame(uint32_t& people, uint32_t& slots);
 
     // Once a frame: hands the title the searches that finished.
     void FinishSearches();

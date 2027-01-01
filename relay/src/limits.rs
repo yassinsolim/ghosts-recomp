@@ -20,6 +20,11 @@ impl Rate {
     pub const fn of(a_second: u32) -> Rate {
         Rate { a_second: a_second as f64, at_once: a_second as f64 * 2.0 }
     }
+
+    /// One of `parts` equal parts of it.
+    pub fn part(self, parts: f64) -> Rate {
+        Rate { a_second: self.a_second / parts, at_once: self.at_once / parts }
+    }
 }
 
 /// A token bucket: full at first, filled at the rate, emptied by what passes.
@@ -198,5 +203,20 @@ mod tests {
         assert!(quiet.lets(About::Refusals, start), "a flood of one holds back no other");
         assert!(!quiet.lets(About::Limits, start + EVERY / 2));
         assert!(quiet.lets(About::Limits, start + EVERY));
+    }
+
+    #[test]
+    fn a_rate_gives_at_once_no_more_than_twice_a_second() {
+        for a_second in [1, 4, 200] {
+            let rate = Rate::of(a_second);
+            assert_eq!(rate.at_once, 2.0 * f64::from(a_second), "a burst of {} holds twice a second's worth", a_second);
+        }
+        // A bucket never grows past what it may hold at once, however long
+        // it has been quiet, and a most of at_once is taken in one ask.
+        let rate = Rate::of(1);
+        let start = Instant::now();
+        let mut bucket = Bucket::full(rate, start);
+        assert_eq!((0..100).filter(|_| bucket.take(rate, 1.0, start + Duration::from_secs(86_400))).count(), 2);
+        assert!(!bucket.take(rate, 1.0, start), "and what was taken is not there again at once");
     }
 }

@@ -82,7 +82,9 @@ enum class Title(val library: String, val executable: String) {
         /**
          * but for com.cod4.recomp*, Call of Duty 4, which goes the way of
          * Modern Warfare 2's one app wherever this does not say otherwise:
-         * the disc's version alone, and a system link for its multiplayer.
+         * the disc's version, and a system link for its multiplayer. Its
+         * multiplayer alone is the title update's (title update 4) while the
+         * player's own package of it is in use (TitleUpdate).
          */
         val isCod4: Boolean = BuildConfig.APPLICATION_ID.startsWith("com.cod4.")
 
@@ -182,15 +184,30 @@ enum class Title(val library: String, val executable: String) {
          */
         val hasBots: Boolean = MULTIPLAYER.carried && BuildConfig.MW2_TU == "tu0" && !isBo3
 
+        /**
+         * Whether bots can fill a public lobby (runtime/bot_backfill.cpp):
+         * not Combat Training's, which are asked for before a match is made
+         * and make it one of another kind (docs/multiplayer.md).
+         */
+        val hasBotBackfill: Boolean = hasBots && !isBo1 && !isBo2
+
+        /**
+         * Whether bots pick from the five default classes in `runtime/bots.cpp`
+         * (`MW2_BOT_CLASS`): Modern Warfare 2, Modern Warfare 3, Call of Duty 4
+         * and World at War (`aw_bots.cpp` and `bo1_bots.cpp` manage their own).
+         */
+        val hasBotClasses: Boolean = hasBots && !isAw && !isBo1 && !isBo2
+
         /** Modern Warfare 2, either version of it. */
         val isMw2: Boolean = !isMw3 && !isCod4 && !isAw && !isBo3 && !isWaw && !isBo1 && !isBo2
 
         /**
          * The apps whose campaign executable has co-operative modes that go
-         * online, with Xbox LIVE menus of their own: that run is given the
-         * network the multiplayer is (GameActivity, MW2_NETWORK).
+         * online, with Xbox LIVE menus of their own (Modern Warfare 2's is
+         * Special Ops, Two Player Online): that run is given the network the
+         * multiplayer is (GameActivity, MW2_NETWORK).
          */
-        val coopOnline: Boolean = isWaw || isBo1
+        val coopOnline: Boolean = isMw2 || isWaw || isBo1
 
         /**
          * Detail at distance (MW2_LOD_BIAS): the hook is in Modern Warfare
@@ -225,12 +242,13 @@ enum class Title(val library: String, val executable: String) {
         /**
          * Screen, Ultrawide (PictureShape, MW2_RENDER): the titles that can
          * be given a frame of another shape than the console's 16:9, so the
-         * picture has a wide screen's own shape. Modern Warfare 2 alone: its
-         * video configuration is written over (runtime/title.h,
-         * T_R_SetVidConfig); the others are given sizes of the console's
-         * shape only, or none (runtime/render_size.cpp, render::Frame).
+         * picture has a wide screen's own shape and its view is wider, not
+         * stretched. Modern Warfare 2 and 3: their video configuration is
+         * written over (runtime/title.h, T_R_SetVidConfig); the others are
+         * given sizes of the console's shape only, or none
+         * (runtime/render_size.cpp, render::Frame).
          */
-        val hasUltrawide: Boolean = isMw2
+        val hasUltrawide: Boolean = isMw2 || isMw3
 
         /**
          * Anti-aliasing, the multisampled stops (AntiAliasing, 2x and 4x):

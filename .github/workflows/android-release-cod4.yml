@@ -127,7 +127,7 @@ jobs:
           # the app, for setup/setup.ps1 to compare a player's build with.
           find app/.cxx -name game_abi.txt -exec cat {} + | sort -u > "${RUNNER_TEMP}/${APK_NAME%.apk}-game-abi.txt"
           cat "${RUNNER_TEMP}/${APK_NAME%.apk}-game-abi.txt"
-          [ "$(cut -d' ' -f1 "${RUNNER_TEMP}/${APK_NAME%.apk}-game-abi.txt" | sort -u | wc -l)" = 2 ]
+          [ "$(cut -d' ' -f1 "${RUNNER_TEMP}/${APK_NAME%.apk}-game-abi.txt" | sort -u | wc -l)" = 3 ]
 
       - name: Refuse an APK with recompiled code or game files in it
         run: python3 tools/check_runtime_apk.py "${RUNNER_TEMP}/${APK_NAME}"
@@ -147,3 +147,11 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" "${RUNNER_TEMP}/${APK_NAME}" "${RUNNER_TEMP}/${APK_NAME%.apk}-game-abi.txt" \
             --repo "${GITHUB_REPOSITORY}" --draft --verify-tag --generate-notes \
             --title "Call of Duty 4: Modern Warfare for Android ${GITHUB_REF_NAME}"
+
+  # <game>-windows-setup.exe, which builds the Windows game from this tag.
+  windows-setup:
+    needs: release
+    if: github.repository == 'yassinsolim/cod4-recomp'
+    uses: ./.github/workflows/windows-setup.yml
+    with:
+      game: cod4

@@ -8,6 +8,34 @@
 
 using namespace kernel::content;
 
+#ifdef GHOSTS_TITLE
+// The same rules as Ghosts' executables have them.
+int main()
+{
+    // The install disc's one package is marked as the first pack; the packs
+    // bought for the game follow it, and a key is an entitlement.
+    assert((PackOf({ "dlc1.id", "mp_snow.ff" }) == Pack{ Kind::InstallDisc, 1 }));
+    assert((PackOf({ "DLC2.ID" }) == Pack{ Kind::MapPack, 2 }));
+    assert((PackOf({ "dlc17.id" }) == Pack{ Kind::MapPack, 17 }));
+    assert((PackOf({ "key4.id" }) == Pack{ Kind::Bonus, 4 }));
+    // Advanced Warfare's own markers, and no marker.
+    assert(PackOf({ "dlcinstall1.id", "dlccompat1.id", "mdlc1.id", "dlc.id", "key.id" }).kind == Kind::Unknown);
+    assert(NameOf({ Kind::InstallDisc, 1 }).find("install") != std::string::npos);
+    assert(NameOf({ Kind::Bonus, 4 }).find("key4.id") != std::string::npos);
+
+    // The disc's executables mount every pack by its number: all are given,
+    // the install disc's first, and a second copy of one is not.
+    const Candidate install{ { Kind::InstallDisc, 1 } }, second{ { Kind::MapPack, 2 } }, fifth{ { Kind::MapPack, 5 } };
+    const Candidate key{ { Kind::Bonus, 1 } }, unknown{};
+    const std::vector<Candidate> found{ fifth, second, key, unknown, install, second };
+    const auto verdicts = Route(found, false);
+    for (const size_t i : { 0, 1, 2, 4 }) assert(verdicts[i] == Verdict::Given);
+    assert(verdicts[3] == Verdict::NoMarker && verdicts[5] == Verdict::OlderCopy);
+    assert(ListOrder(found, verdicts).front() == 4 && ListOrder(found, verdicts).size() == 4);
+    std::printf("content_route_test (Ghosts): ok\n");
+    return 0;
+}
+#else
 int main()
 {
     // ---- which pack a package is, by its marker ------------------------------
@@ -19,6 +47,14 @@ int main()
     // Not markers: no number, another ending, a name that only begins like one.
     assert(PackOf({ "dlc.id", "dlc1.idx", "dlcx1.id", "mp_dam.ff", "dlc123.id" }).kind == Kind::Unknown);
     assert(PackOf({}).kind == Kind::Unknown);
+    // The marker's number is one or two digits: one to ten of the packs and
+    // the compatibility packs, twelve of nothing a marker says (a name with
+    // three digits is not the marker).
+    assert((PackOf({ "DLC0.ID" }) == Pack{ Kind::MapPack, 0 }));
+    assert((PackOf({ "dlc12.id" }) == Pack{ Kind::MapPack, 12 }));
+    assert(PackOf({ "dlc100.id" }).kind == Kind::Unknown);
+    assert((PackOf({ "dlccompat100.id" }) == Pack{ Kind::CompatibilityPack, 0 }) == false);
+    assert(PackOf({ "dlccompat100.id" }).kind == Kind::Unknown);
 
     const Candidate install1{ { Kind::InstallDisc, 1 } }, install2{ { Kind::InstallDisc, 2 } };
     const Candidate havoc{ { Kind::MapPack, 2 } }, compat3{ { Kind::CompatibilityPack, 3 } };
@@ -86,6 +122,21 @@ int main()
     }
 
     assert(NameOf(compat3.pack) == "Compatibility Pack 3");
+    // The names of the other kinds, with the number the marker says.
+    assert(NameOf({ Kind::InstallDisc, 1 }) == "the install disc's package 1");
+    assert(NameOf({ Kind::MapPack, 2 }) == "a map pack (dlc2.id)");
+    assert(NameOf({ Kind::SeasonPass, 0 }) == "the Season Pass");
+    assert(NameOf({ Kind::Bonus, 4 }) == "a bonus item (mdlc4.id)");
+    assert(NameOf(unknown.pack) == "no pack this game knows");
+
+    // Two of the season pass, which has one pack between them: the same
+    // version, of which one is given.
+    {
+        const Candidate pass2{ { Kind::SeasonPass, 0 } };
+        const auto verdicts = Route({ pass, pass2 }, true);
+        assert(verdicts[0] == Verdict::Given && verdicts[1] == Verdict::OlderCopy);
+    }
     std::printf("content_route_test: ok\n");
     return 0;
 }
+#endif

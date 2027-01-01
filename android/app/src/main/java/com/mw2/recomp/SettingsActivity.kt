@@ -53,6 +53,9 @@ class SettingsActivity : PadActivity() {
         R.id.preset_lowest,
     )
 
+    /** The power modes' buttons, in PowerMode's order. */
+    private val powerButtons = intArrayOf(R.id.power_balanced, R.id.power_saver, R.id.power_performance, R.id.power_quiet_60)
+
     /** The limits the frame-rate slider stops at after Auto (Prefs.fpsLimits), as last shown. */
     private var fpsStops: List<Int> = emptyList()
 
@@ -126,7 +129,8 @@ class SettingsActivity : PadActivity() {
             R.id.fps_limit_label,
             R.id.sun_shadows_label, R.id.small_gpu_label, R.id.screen_label, R.id.scene_label, R.id.driver_label, R.id.fov_label, R.id.texture_label,
             R.id.touch_look_label, R.id.touch_look_vertical_label, R.id.touch_look_aiming_label, R.id.gyro_label,
-            R.id.gyro_sensitivity_label, R.id.bot_count_label, R.id.bot_skill_label,
+            R.id.pad_dead_zone_label, R.id.pad_aiming_label,
+            R.id.gyro_sensitivity_label, R.id.bot_count_label, R.id.bot_skill_label, R.id.bot_class_label,
             R.id.match_gravity_label, R.id.match_speed_label, R.id.match_jump_label,
         )
         title = getString(R.string.settings)
@@ -243,6 +247,50 @@ class SettingsActivity : PadActivity() {
                 }
             })
             switch(R.id.bots_against_players, prefs.botsAgainstPlayers) { prefs.botsAgainstPlayers = it }
+            if (Title.hasBotClasses) {
+                findViewById<android.view.View>(R.id.bot_class_group).visibility = android.view.View.VISIBLE
+                val botClassLabel: TextView = findViewById(R.id.bot_class_label)
+                val botClass: SeekBar = findViewById(R.id.bot_class)
+                val stops = BotClassPool.stops(Title.isMw2)
+                val mw2Names = resources.getStringArray(R.array.bot_classes_mw2)
+                fun botClassText(place: Int): String {
+                    val code = stops[place]
+                    val name = when (code) {
+                        BotClassPool.NO_RIOT_SHIELD -> getString(R.string.bot_class_no_shield)
+                        BotClassPool.ALL -> getString(R.string.bot_class_all)
+                        else -> {
+                            val number = code.toIntOrNull() ?: 1
+                            if (Title.isMw2 && number in 1..mw2Names.size) "$number · ${mw2Names[number - 1]}"
+                            else getString(R.string.bot_class_number, number)
+                        }
+                    }
+                    return getString(R.string.bot_class, name)
+                }
+                botClass.max = stops.size - 1
+                botClass.progress = BotClassPool.place(prefs.botClass, Title.isMw2)
+                botClassLabel.text = botClassText(botClass.progress)
+                botClass.setOnSeekBarChangeListener(object : Simple() {
+                    override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                        botClassLabel.text = botClassText(value)
+                        if (fromUser) prefs.botClass = stops[value]
+                    }
+                })
+            }
+            if (Title.hasBotBackfill) {
+                findViewById<android.view.View>(R.id.bot_backfill_group).visibility = android.view.View.VISIBLE
+                switch(R.id.bot_backfill, prefs.botBackfill) { prefs.botBackfill = it }
+                val playersLabel: TextView = findViewById(R.id.bot_backfill_players_label)
+                val players: SeekBar = findViewById(R.id.bot_backfill_players)
+                players.max = BotBackfill.MOST - BotBackfill.FEWEST
+                players.progress = prefs.botBackfillPlayers - BotBackfill.FEWEST
+                playersLabel.text = getString(R.string.bot_backfill_players, prefs.botBackfillPlayers)
+                players.setOnSeekBarChangeListener(object : Simple() {
+                    override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                        playersLabel.text = getString(R.string.bot_backfill_players, value + BotBackfill.FEWEST)
+                        if (fromUser) prefs.botBackfillPlayers = value + BotBackfill.FEWEST
+                    }
+                })
+            }
         }
         // Everything unlocked, every game (UnlockSwitch, docs/unlocks.md).
         switch(R.id.unlock_everything, prefs.unlockEverything) { prefs.unlockEverything = it }
@@ -277,6 +325,10 @@ class SettingsActivity : PadActivity() {
         })
 
         switch(R.id.stats, prefs.showStats) { prefs.showStats = it }
+        switch(R.id.stats_extras, prefs.statsExtras) { prefs.statsExtras = it }
+        findViewById<Button>(R.id.edit_controls).setOnClickListener {
+            startActivity(Intent(this, TouchLayoutActivity::class.java))
+        }
         val statsPlaces = listOf(
             R.id.stats_place_top_left, R.id.stats_place_top_center, R.id.stats_place_top_right,
             R.id.stats_place_bottom_left, R.id.stats_place_bottom_center, R.id.stats_place_bottom_right,
@@ -344,7 +396,10 @@ class SettingsActivity : PadActivity() {
             }
         }
         switch(R.id.gamepad, prefs.gamepadEnabled) { prefs.gamepadEnabled = it }
+        switch(R.id.keyboard_mouse, prefs.keyboardMouseEnabled) { prefs.keyboardMouseEnabled = it }
         switch(R.id.swap_face_buttons, prefs.swapFaceButtons) { prefs.swapFaceButtons = it }
+        switch(R.id.pad_flip_triggers, prefs.flipPadTriggers) { prefs.flipPadTriggers = it }
+        switch(R.id.pad_tactical, prefs.tacticalPadLayout) { prefs.tacticalPadLayout = it }
         switch(R.id.lan_accept, prefs.lanAccept) { prefs.lanAccept = it }
         val lanIface: EditText = findViewById(R.id.lan_iface)
         lanIface.setText(prefs.lanIface)
@@ -463,6 +518,26 @@ class SettingsActivity : PadActivity() {
             35, ((prefs.touchLookAiming * 100f).roundToInt() - 25) / 5,
             { getString(R.string.touch_look_aiming, 25 + it * 5) },
             { prefs.touchLookAiming = (25 + it * 5) / 100f },
+        )
+        slider(
+            R.id.pad_aiming, R.id.pad_aiming_label,
+            25, ((prefs.padAiming * 100f).roundToInt() - 25) / 5,
+            { getString(R.string.pad_aiming, 25 + it * 5) },
+            { prefs.padAiming = (25 + it * 5) / 100f },
+        )
+        // A controller's sticks (StickDeadZone): the app's own dead zone first, then 0 to 35%.
+        slider(
+            R.id.pad_dead_zone, R.id.pad_dead_zone_label,
+            StickDeadZone.MAX + 1, prefs.padDeadZone + 1,
+            {
+                val percent = it - 1
+                getString(
+                    R.string.pad_dead_zone,
+                    if (percent == StickDeadZone.AUTOMATIC) getString(R.string.menu_auto)
+                    else getString(R.string.menu_percent, percent),
+                )
+            },
+            { prefs.padDeadZone = it - 1 },
         )
         // The double tap's switch says whether it is used (LookSprint.acts).
         lateinit var showLookSprint: () -> Unit
@@ -696,17 +771,24 @@ class SettingsActivity : PadActivity() {
         onBackPressedDispatcher.addCallback(this, backFromAdvanced)
         val names = resources.getStringArray(R.array.preset_names) + getString(R.string.preset_lowest)
         val lines = resources.getStringArray(R.array.preset_lines) + getString(R.string.preset_lowest_line)
-        presetButtons.forEachIndexed { preset, id ->
-            val text = android.text.SpannableString(names[preset] + "\n" + lines[preset])
-            val from = names[preset].length + 1
-            text.setSpan(android.text.style.RelativeSizeSpan(0.8f), from, text.length, 0)
-            text.setSpan(android.text.style.ForegroundColorSpan(0xFF7D8792.toInt()), from, text.length, 0)
-            findViewById<RadioButton>(id).text = text
-        }
+        presetButtons.forEachIndexed { preset, id -> nameButton(id, names[preset], lines[preset]) }
         findViewById<RadioGroup>(R.id.preset).setOnCheckedChangeListener { _, checked ->
             val preset = presetButtons.indexOf(checked)
             if (showing || preset < 0) return@setOnCheckedChangeListener
             prefs.choosePreset(preset)
+            showGraphics()
+        }
+        nameButton(R.id.power_balanced, getString(R.string.power_balanced),
+            getString(R.string.power_balanced_line, PowerMode.MENU_LIMIT))
+        nameButton(R.id.power_quiet_60, getString(R.string.power_quiet_60),
+            getString(R.string.power_quiet_60_line, PowerMode.BALANCED_LIMIT, PowerMode.SAVER_SCENE))
+        nameButton(R.id.power_saver, getString(R.string.power_saver),
+            getString(R.string.power_saver_line, prefs.saverLimit))
+        nameButton(R.id.power_performance, getString(R.string.power_performance), getString(R.string.power_performance_line))
+        findViewById<RadioGroup>(R.id.power_mode).setOnCheckedChangeListener { _, checked ->
+            val mode = powerButtons.indexOf(checked)
+            if (showing || mode < 0) return@setOnCheckedChangeListener
+            prefs.powerMode = mode
             showGraphics()
         }
         findViewById<Button>(R.id.advanced_graphics).setOnClickListener { showAdvanced(true) }
@@ -859,6 +941,15 @@ class SettingsActivity : PadActivity() {
         }
     }
 
+    /** A choice's button: its name, and under it in grey the line saying what it does. */
+    private fun nameButton(id: Int, name: String, line: String) {
+        val text = android.text.SpannableString(name + "\n" + line)
+        val from = name.length + 1
+        text.setSpan(android.text.style.RelativeSizeSpan(0.8f), from, text.length, 0)
+        text.setSpan(android.text.style.ForegroundColorSpan(0xFF7D8792.toInt()), from, text.length, 0)
+        findViewById<RadioButton>(id).text = text
+    }
+
     /** How many stops the Screen control has for this title on this screen. */
     private fun screenStops(): Int =
         PictureShape.screenStops(Title.hasPictureShape, PictureShape.ultrawideScreen(this) != null)
@@ -883,10 +974,11 @@ class SettingsActivity : PadActivity() {
         if (stop == 0) getString(R.string.fps_limit_auto, prefs.fpsSteps.first())
         else getString(R.string.fps_limit, fpsStops[stop - 1])
 
-    /** The preset's button as Prefs has it. */
+    /** The preset's and the power mode's buttons as Prefs has them. */
     private fun showPreset() {
         showing = true
         findViewById<RadioGroup>(R.id.preset).check(presetButtons[prefs.graphicsPreset])
+        findViewById<RadioGroup>(R.id.power_mode).check(powerButtons[prefs.powerMode])
         showing = false
     }
 

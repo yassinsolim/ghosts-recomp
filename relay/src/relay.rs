@@ -1,13 +1,15 @@
 //! Who is connected, and what each packet does.
 
 use crate::directory::{Directory, Listing, Realm, Tally, Wanted};
+use crate::handoff::{SavedCopy, SavedListing};
 use crate::limits::{About, Bucket, Quiet, Rate};
+use crate::lobbies;
 use crate::log::log;
 use crate::protocol::*;
-use crate::stats::Stats;
+use crate::stats::{self, Stats};
 use serde_json::{Map, Value, json};
 use siphasher::sip::SipHasher24;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::Hasher;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -15,6 +17,9 @@ use zerocopy::{FromBytes, IntoBytes};
 
 /// A search walks every listing: once a second is more than the title asks for.
 const SEARCH_EVERY: Duration = Duration::from_millis(900);
+/// A Browse and an Enter come from a page and a tap; each of them walks the
+/// listings as a search does, and counts among SEARCHES.
+const BROWSE_EVERY: Duration = SEARCH_EVERY;
 /// All the searches of a relay, whoever asks.
 const SEARCHES: Rate = Rate::of(200);
 /// A copy says its listing every ADVERTISE_EVERY_SECONDS, and when it changes.
@@ -31,6 +36,8 @@ const ALL_STRANGERS: Rate = Rate::of(500);
 /// How many such addresses are told apart. Past it, ALL_STRANGERS alone holds.
 const STRANGERS_KEPT: usize = 4096;
 const STRANGER_KEPT_FOR: Duration = Duration::from_secs(10);
+/// As long as an address's share of limits.all takes to be whole again.
+const SHARE_KEPT_FOR: Duration = Duration::from_secs(2);
 
 struct GameCopy {
     address: SocketAddrV4,
@@ -39,6 +46,8 @@ struct GameCopy {
     realm: Realm,
     heard: Instant,
     searched: Option<Instant>,
+    browsed: Option<Instant>,
+    entered: Option<Instant>,
     packets: Bucket,
     adverts: Bucket,
 }
@@ -97,7 +106,9 @@ impl Playlists {
         self.files.len()
     }
 
-    fn of(&self, title: u32) -> &[u8] {
+    /// The file a copy of `title` gets: its own, else the one for the titles
+    /// without; empty when the relay has neither.
+    pub fn of(&self, title: u32) -> &[u8] {
         let named = self.files.iter().find(|(held, _)| *held == Some(title));
         named.or_else(|| self.files.iter().find(|(held, _)| held.is_none())).map_or(&[], |(_, file)| file)
     }
@@ -120,16 +131,19 @@ pub struct Relay {
     keys: (u64, u64), // make the tokens; new at every start
     // Every table holds a fixed number of entries at most: copies and ids
     // --max, the directory one listing a copy, strangers STRANGERS_KEPT,
-    // asked ASKED_KEPT.
+    // asked ASKED_KEPT. shares has the addresses with a copy, and for
+    // SHARE_KEPT_FOR those that had one.
     copies: BTreeMap<SocketAddrV4, GameCopy>,
     ids: BTreeMap<u64, SocketAddrV4>,
     strangers: BTreeMap<Ipv4Addr, Stranger>,
     all_strangers: Bucket,
-    all: Bucket,
+    shares: BTreeMap<Ipv4Addr, Bucket>, // what is set aside of limits.all for each address
+    all: Bucket, // the rest of limits.all, for whoever comes first
     searches: Bucket,
     playlists: Playlists,
     directory: Directory,
     asked: VecDeque<Asked>, // the newest searches, for the status page
+    counted: Option<(Instant, Vec<u8>)>, // the GameCounts of a Browse, for stats::EVERY
     dropped: Dropped,
     quiet: Quiet,
     packet: Vec<u8>,
@@ -173,16 +187,140 @@ impl Relay {
             ids: BTreeMap::new(),
             strangers: BTreeMap::new(),
             all_strangers: Bucket::full(ALL_STRANGERS, now),
-            all: Bucket::full(limits.all, now),
+            shares: BTreeMap::new(),
+            all: Bucket::full(limits.all.part(2.0), now),
             searches: Bucket::full(SEARCHES, now),
             limits,
             playlists,
             directory: Directory::default(),
             asked: VecDeque::new(),
+            counted: None,
             dropped: Dropped::default(),
             quiet: Quiet::new(now),
             packet: Vec::new(),
         }
+    }
+
+    /// Exports live SipHash keys, connected copies, and active matchmaking
+    /// listings for a zero-kick restart handoff.
+    pub fn export_handoff(&self, now: Instant) -> ((u64, u64), Vec<SavedCopy>, Vec<SavedListing>) {
+        let copies = self
+            .copies
+            .values()
+            .map(|c| SavedCopy {
+                address: c.address,
+                id: c.id,
+                token: c.token,
+                title: c.realm.title,
+                version: c.realm.version,
+                idle_ms: u64::try_from(now.saturating_duration_since(c.heard).as_millis()).unwrap_or(u64::MAX),
+            })
+            .collect();
+        let listings = self
+            .directory
+            .listings()
+            .iter()
+            .map(|(&host, l)| SavedListing {
+                host,
+                sequence: self.directory.sequence(host),
+                title: l.realm.title,
+                version: l.realm.version,
+                rtt: l.rtt,
+                session: l.session,
+                open_public: l.open_public,
+                open_private: l.open_private,
+                filled_public: l.filled_public,
+                filled_private: l.filled_private,
+                attributes: l.attributes.clone(),
+            })
+            .collect();
+        (self.keys, copies, listings)
+    }
+
+    /// Restores SipHash keys, connected copies, and active listings from a
+    /// graceful restart handoff. Enforces current limits (`most`, `per_address`)
+    /// and skips expired copies. Returns `(restored_copies, restored_listings)`.
+    pub fn import_handoff(
+        &mut self,
+        keys: (u64, u64),
+        copies: &[SavedCopy],
+        listings: &[SavedListing],
+        now: Instant,
+    ) -> (usize, usize) {
+        self.keys = keys;
+        let max_idle_ms = u64::from(FORGET_AFTER_SECONDS) * 1000;
+        let half = self.limits.all.part(2.0);
+        let mut restored_copies = 0;
+
+        for saved in copies {
+            if self.copies.len() >= self.limits.most {
+                break;
+            }
+            if saved.id == 0 || (saved.id & !ID_MASK) != 0 || saved.idle_ms >= max_idle_ms {
+                continue;
+            }
+            if self.copies.contains_key(&saved.address) || self.ids.contains_key(&saved.id) {
+                continue;
+            }
+            let from_ip = self.copies.values().filter(|c| c.address.ip() == saved.address.ip()).count();
+            if from_ip >= self.limits.per_address {
+                continue;
+            }
+            let expected_token = self.token_of(saved.address);
+            if saved.token != expected_token {
+                continue;
+            }
+            let heard = now.checked_sub(Duration::from_millis(saved.idle_ms)).unwrap_or(now);
+            let copy = GameCopy {
+                address: saved.address,
+                id: saved.id,
+                token: expected_token,
+                realm: Realm { title: saved.title, version: saved.version },
+                heard,
+                searched: None,
+                browsed: None,
+                entered: None,
+                packets: Bucket::full(self.limits.copy, now),
+                adverts: Bucket::full(ADVERTS, now),
+            };
+            self.copies.insert(saved.address, copy);
+            self.ids.insert(saved.id, saved.address);
+            self.shares.entry(*saved.address.ip()).or_insert_with(|| Bucket::full(half, now));
+            restored_copies += 1;
+        }
+
+        let mut restored_listings = 0;
+        for saved in listings {
+            let Some(&addr) = self.ids.get(&saved.host) else {
+                continue;
+            };
+            let listed_from_ip = self
+                .directory
+                .listings()
+                .keys()
+                .filter(|host| self.ids.get(host).is_some_and(|a| a.ip() == addr.ip()))
+                .count();
+            if listed_from_ip >= self.limits.sessions_per_address {
+                continue;
+            }
+            self.directory.restore(
+                saved.host,
+                saved.sequence,
+                Listing {
+                    realm: Realm { title: saved.title, version: saved.version },
+                    rtt: saved.rtt,
+                    session: saved.session,
+                    open_public: saved.open_public,
+                    open_private: saved.open_private,
+                    filled_public: saved.filled_public,
+                    filled_private: saved.filled_private,
+                    attributes: saved.attributes.clone(),
+                },
+            );
+            restored_listings += 1;
+        }
+
+        (restored_copies, restored_listings)
     }
 
     pub fn heard(&mut self, packet: &[u8], from: SocketAddrV4) {
@@ -235,7 +373,7 @@ impl Relay {
             }
             return;
         }
-        if !self.all.take(self.limits.all, cost, now) {
+        if !self.fits_all(*from.ip(), cost, now) {
             self.dropped.all_rate += 1;
             if self.quiet.lets(About::Limits, now) {
                 log!("dropped a packet: more than {} a second from all copies", self.limits.all.a_second);
@@ -263,6 +401,8 @@ impl Relay {
             }
             Some(Kind::Advertise) => self.advertise(from, id, realm, body),
             Some(Kind::Search) => self.search(from, id, realm, body),
+            Some(Kind::Browse) => self.browse(from, id, realm, body),
+            Some(Kind::Enter) => self.enter(from, id, realm, body),
             Some(Kind::Ping) => self.say(from, Kind::Pong, header.peer.get(), &[], 0),
             Some(Kind::FileAsk) => self.send_chunk(from, realm.title, body),
             Some(Kind::Bye) => {
@@ -273,6 +413,15 @@ impl Relay {
             }
             _ => {}
         }
+    }
+
+    /// True when what all copies send leaves room for this. Half of the limit
+    /// is shared out evenly among the addresses that play, so one that floods
+    /// takes nothing of the others' part; the other half is anyone's.
+    fn fits_all(&mut self, ip: Ipv4Addr, cost: f64, now: Instant) -> bool {
+        let half = self.limits.all.part(2.0);
+        let share = half.part(self.shares.len().max(1) as f64);
+        self.shares.get_mut(&ip).is_some_and(|own| own.take(share, cost, now)) || self.all.take(half, cost, now)
     }
 
     /// True when a packet from an address with no copy here may be answered.
@@ -315,6 +464,9 @@ impl Relay {
             self.forget(address);
         }
         self.strangers.retain(|_, stranger| now.duration_since(stranger.seen) < STRANGER_KEPT_FOR);
+        // Not with its last copy: who left and came back would have a full one.
+        let playing: BTreeSet<Ipv4Addr> = self.copies.keys().map(|address| *address.ip()).collect();
+        self.shares.retain(|ip, share| playing.contains(ip) || !share.quiet_for(SHARE_KEPT_FOR, now));
         self.quiet.sweep(now);
     }
 
@@ -422,6 +574,16 @@ impl Relay {
         }
     }
 
+    /// What stands for a listed lobby in a Browse's answer. It changes with
+    /// the lobby and with every start of the relay, and says nothing of
+    /// either id it is made from.
+    fn token_of_lobby(&self, host: u64, listing: &Listing) -> u64 {
+        let mut hasher = SipHasher24::new_with_keys(self.keys.0, !self.keys.1);
+        hasher.write_u64(host);
+        hasher.write(&listing.session[..8]);
+        hasher.finish().max(1) // 0 is no lobby
+    }
+
     fn hello(&mut self, from: SocketAddrV4, had: u64, token: u64, body: &[u8]) {
         // Nothing is kept and nothing larger than the Hello goes back until
         // the address has shown it receives what is sent to it.
@@ -486,11 +648,15 @@ impl Relay {
             realm,
             heard: now,
             searched: None,
+            browsed: None,
+            entered: None,
             packets: Bucket::full(self.limits.copy, now),
             adverts: Bucket::full(ADVERTS, now),
         };
         self.copies.insert(from, copy);
         self.ids.insert(id, from);
+        let half = self.limits.all.part(2.0);
+        self.shares.entry(*from.ip()).or_insert_with(|| Bucket::full(half, now));
         if self.quiet.lets(About::Joining, now) {
             log!("{} joined ({from}), {}, {} here", id_text(id), realm_text(realm), self.copies.len());
         }
@@ -613,14 +779,125 @@ impl Relay {
             self.asked.pop_front();
         }
 
-        // Nothing fits still answers, or the asker would wait out its timeout
-        // for each failed search.
+        self.results(from, search.search, &found);
+    }
+
+    /// The lobbies of the asker's realm anyone may join now, those with the
+    /// most people first and the nearest of equals.
+    fn joinable(&self, realm: Realm, asker: u64) -> Vec<(u64, &Listing)> {
+        let mut open = self.directory.search(realm, asker, 1, &[], usize::MAX, &mut Tally::default());
+        open.sort_by_key(|(_, listing)| std::cmp::Reverse(lobbies::humans(listing)));
+        open
+    }
+
+    /// How many play each of the released games, as the public page says it
+    /// (stats.rs) and no fresher.
+    fn game_counts(&mut self, now: Instant) -> Vec<u8> {
+        if let Some((when, held)) = &self.counted
+            && now.duration_since(*when) < stats::EVERY
+        {
+            return held.clone();
+        }
+        let mut bytes = Vec::new();
+        for &(title, _, _) in stats::GAMES {
+            let players = self.copies.values().filter(|copy| copy.realm.title == title).count();
+            let listed = self.directory.listings().values().filter(|listing| listing.realm.title == title).count();
+            let count = GameCount {
+                title: Be32::new(title),
+                players: Be16::new(players.min(u16::MAX.into()) as u16),
+                lobbies: Be16::new(listed.min(u16::MAX.into()) as u16),
+            };
+            bytes.extend_from_slice(count.as_bytes());
+        }
+        self.counted = Some((now, bytes.clone()));
+        bytes
+    }
+
+    /// True when a Browse or an Enter may be answered: `last` is when the
+    /// copy's one before was.
+    fn may_look(&mut self, last: Option<Instant>, now: Instant) -> bool {
+        let soon = last.is_some_and(|last| now.duration_since(last) < BROWSE_EVERY);
+        if soon || !self.searches.take(SEARCHES, 1.0, now) {
+            self.dropped.searches += 1;
+            return false;
+        }
+        true
+    }
+
+    fn browse(&mut self, from: SocketAddrV4, id: u64, realm: Realm, body: &[u8]) {
+        let Ok(ask) = Browse::read_from_bytes(body) else { return };
+        let now = Instant::now();
+        let last = self.copies.get(&from).and_then(|copy| copy.browsed);
+        if !self.may_look(last, now) {
+            return;
+        }
+        if let Some(copy) = self.copies.get_mut(&from) {
+            copy.browsed = Some(now);
+        }
+        let games = self.game_counts(now);
+        let playlists = self.playlists.of(realm.title);
+        let rows: Vec<LobbyRow> = self
+            .joinable(realm, id)
+            .into_iter()
+            .take(MOST_LOBBIES)
+            .map(|(host, listing)| lobbies::row(self.token_of_lobby(host, listing), listing, playlists))
+            .collect();
+        let mut first = 0;
+        // Nobody there still answers, with the counts.
+        loop {
+            let page = &rows[first..rows.len().min(first + LOBBIES_PER_PAGE)];
+            let header = LobbiesPage {
+                browse: ask.browse,
+                total: Be16::new(rows.len() as u16),
+                first: Be16::new(first as u16),
+                count: Be16::new(page.len() as u16),
+                games: if first == 0 { stats::GAMES.len() as u8 } else { 0 },
+                pad: [0; 1],
+            };
+            let mut bytes = header.as_bytes().to_vec();
+            if first == 0 {
+                bytes.extend_from_slice(&games);
+            }
+            bytes.extend_from_slice(page.as_bytes());
+            self.say(from, Kind::Lobbies, 0, &bytes, 0);
+            first += page.len();
+            if first >= rows.len() {
+                break;
+            }
+        }
+    }
+
+    /// The lobby a token of a Browse stands for, if it is still open to join.
+    fn enter(&mut self, from: SocketAddrV4, id: u64, realm: Realm, body: &[u8]) {
+        let Ok(ask) = Enter::read_from_bytes(body) else { return };
+        let now = Instant::now();
+        let last = self.copies.get(&from).and_then(|copy| copy.entered);
+        if !self.may_look(last, now) {
+            return;
+        }
+        if let Some(copy) = self.copies.get_mut(&from) {
+            copy.entered = Some(now);
+        }
+        let token = ask.token.get();
+        let found: Vec<(u64, Listing)> = self
+            .joinable(realm, id)
+            .into_iter()
+            .find(|&(host, listing)| self.token_of_lobby(host, listing) == token)
+            .map(|(host, listing)| (host, listing.clone()))
+            .into_iter()
+            .collect();
+        self.results(from, ask.search, &found);
+    }
+
+    /// Nothing found still answers, or the asker would wait out its timeout
+    /// for each failed search.
+    fn results(&mut self, to: SocketAddrV4, search: Be32, found: &[(u64, Listing)]) {
         let pages: Vec<&[(u64, Listing)]> =
             if found.is_empty() { vec![&[]] } else { found.chunks(FOUND_PER_PAGE).collect() };
         let mut first = 0;
         for page in pages {
             let header = ResultsPage {
-                search: search.search,
+                search,
                 total: Be16::new(found.len() as u16),
                 first: Be16::new(first as u16),
                 count: Be16::new(page.len() as u16),
@@ -640,7 +917,7 @@ impl Relay {
                 };
                 bytes.extend_from_slice(one.as_bytes());
             }
-            self.say(from, Kind::Results, 0, &bytes, 0);
+            self.say(to, Kind::Results, 0, &bytes, 0);
             first += page.len();
         }
     }

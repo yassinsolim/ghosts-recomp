@@ -34,6 +34,7 @@
 #include "../adaptive.h"
 #include "../frame_rate.h"
 #include "../live_options.h"
+#include "../menu_rate.h"
 #include "../online/service.h"
 #include "../online/social_client.h"
 #include "../kernel/kernel.h"
@@ -566,8 +567,7 @@ MW2_NATIVE(jstring, nativePerformance)(JNIEnv* env, jobject)
                   unsigned(android::audio::CushionFrames() * 256 * 1000 / 48000),
                   unsigned(android::audio::DeviceFrames() * 256 * 1000 / 48000));
     text += line;
-    std::snprintf(line, sizeof line, "textures: %.0f MB held\n", double(vk::textures::LiveBytes()) / (1024.0 * 1024.0));
-    text += line;
+    text += android::perf::MemoryLine() + "\n";
     return FromString(env, text);
 }
 
@@ -638,6 +638,13 @@ MW2_NATIVE(void, nativeSetPaused)(JNIEnv*, jobject, jboolean paused, jboolean hi
     // onPause comes before the surface goes, and is all a game left behind
     // another window gets: from here the system may kill it for its memory.
     if (paused == JNI_TRUE) vk::renderer::SaveCaches();
+}
+
+// The app's own menu is open over the game, on a page that changes nothing in
+// the picture: MW2_MENU_FPS holds the frames meanwhile (runtime/menu_rate.h).
+MW2_NATIVE(void, nativeSetMenuOpen)(JNIEnv*, jobject, jboolean open)
+{
+    menu_rate::g_policy.SetOverlay(open == JNI_TRUE);
 }
 
 // Where the game stands while away, for the notification (AwayNotice.kt): out
@@ -717,6 +724,11 @@ MW2_NATIVE(void, nativeLookSettings)(JNIEnv*, jobject, jfloat degreesX, jfloat d
                                      jfloat sightsFactor, jint gyroMode)
 {
     android::input::SetLookSettings(degreesX, degreesY, sightsFactor, gyroMode);
+}
+
+MW2_NATIVE(void, nativeAimShare)(JNIEnv*, jobject, jfloat share)
+{
+    android::input::SetAimShare(share);
 }
 
 MW2_NATIVE(void, nativePadState)(JNIEnv*, jobject, jint user, jint buttons, jint leftTrigger,
@@ -888,6 +900,50 @@ MW2_NATIVE(jint, nativeLobbyCodeState)(JNIEnv*, jobject)
     return service ? jint(service->CodeState()) : 0;
 }
 
+// The relay's open lobbies of this game: asked for, and as they are known now
+// (LiveLobbies.kt reads it): OpenLobbies::State's place and this title's id;
+// then a line "g", title, players, open lobbies for each game and a line "l",
+// token, people, slots, bots, 1 in a match, map, mode for each lobby, with
+// tabs between. The transport leaves no control character in the words.
+MW2_NATIVE(void, nativeBrowseLobbies)(JNIEnv*, jobject)
+{
+    if (auto* service = online::Started()) service->BrowseLobbies();
+}
+
+MW2_NATIVE(jbyteArray, nativeLiveLobbies)(JNIEnv* env, jobject)
+{
+    auto* service = online::Started();
+    const online::OpenLobbies open = service ? service->LobbiesOpen() : online::OpenLobbies{};
+    char line[96];
+    std::snprintf(line, sizeof line, "%d\t%08X", int(open.state), unsigned(online::TitleId()));
+    std::string out = line;
+    for (const online::GamePlayers& game : open.games)
+    {
+        std::snprintf(line, sizeof line, "\ng\t%08X\t%u\t%u", unsigned(game.title), unsigned(game.players), unsigned(game.lobbies));
+        out += line;
+    }
+    for (const online::OpenLobby& lobby : open.lobbies)
+    {
+        std::snprintf(line, sizeof line, "\nl\t%016llX\t%u\t%u\t%u\t%d\t", static_cast<unsigned long long>(lobby.token),
+                      unsigned(lobby.now.people), unsigned(lobby.now.slots), unsigned(lobby.now.bots), lobby.now.playing ? 1 : 0);
+        out += line + lobby.now.map + '\t' + lobby.mode;
+    }
+    return ToBytes(env, out);
+}
+
+MW2_NATIVE(jboolean, nativeEnterLobby)(JNIEnv*, jobject, jlong token)
+{
+    auto* service = online::Started();
+    return service && service->EnterLobby(uint64_t(token)) ? JNI_TRUE : JNI_FALSE;
+}
+
+// online::CodeSearch's place.
+MW2_NATIVE(jint, nativeEnterState)(JNIEnv*, jobject)
+{
+    auto* service = online::Started();
+    return service ? jint(service->EnterState()) : 0;
+}
+
 // ---- installing ------------------------------------------------------------
 
 MW2_NATIVE(jboolean, nativeGameInstalled)(JNIEnv* env, jobject, jstring gameDirectory)
@@ -980,14 +1036,14 @@ MW2_NATIVE(jstring, nativeApplyTu6)(JNIEnv* env, jobject, jstring packagePath, j
     return FromString(env, error);
 }
 
-// Blocking: writes an executable a title update makes (Advanced Warfare's
-// updated multiplayer, Black Ops III's two) for the build of its game code on
-// the device. Returns null when it worked, else the sentence to show; other
-// games' apps have no such executable.
+// Blocking: writes an executable a title update makes (Advanced Warfare's and
+// Call of Duty 4's updated multiplayer, Black Ops III's two) for the build of
+// its game code on the device. Returns null when it worked, else the sentence
+// to show; other games' apps have no such executable.
 MW2_NATIVE(jstring, nativeMakeUpdatedExecutable)(JNIEnv* env, jobject, jstring packagePath, jstring discExecutable, jstring target)
 {
     std::string error = "This game has no title update to build.";
-#if (defined(AW_TITLE) || defined(BO3_TITLE) || defined(BO2_TITLE)) && defined(MW2_HAVE_XEX_PATCHER)
+#if (defined(AW_TITLE) || defined(COD4_TITLE) || defined(BO3_TITLE) || defined(BO2_TITLE)) && defined(MW2_HAVE_XEX_PATCHER)
     if (install::MakeUpdatedExecutable(ToString(env, packagePath), ToString(env, discExecutable), ToString(env, target), error))
         return nullptr;
 #else

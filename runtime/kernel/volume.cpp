@@ -345,7 +345,10 @@ std::shared_ptr<ReadVolume> ReadVolume::OpenPackage(const std::string& source, u
     // which. The package keeps a SHA-1 of its header from the content type
     // on (0x32C), and says how many blocks it has (0x395); its blocks' own
     // hashes are checked where it is copied (Add DLC, tools/aw_dlc.py), which
-    // reads all of it once, and not at every start.
+    // reads all of it once, and not at every start. A pack with a block that
+    // is not what its hash says therefore opens here, and Add DLC lets the
+    // player add one on that ground (Dlc.kt, keepDamaged): a check of the
+    // blocks here would take those packs away again.
     if (volume->ReadAt(fd, 0x1000, header + 0x1000, kHeaderEnd - 0x1000) != kHeaderEnd - 0x1000)
     {
         error = "is incomplete: it ends inside its own header";
@@ -384,11 +387,16 @@ std::shared_ptr<ReadVolume> ReadVolume::OpenPackage(const std::string& source, u
     }
 
     // A file's blocks, by the chain its hash tables keep: each block's entry
-    // in its group's table names the block after it.
+    // in its group's table names the block after it. No two files share a
+    // block, so together they have no more than the package does, wherever
+    // a chain leads.
     uint8_t table[kBlock];
     uint32_t tableOf = UINT32_MAX;
+    uint64_t left = volume->size_ / kBlock;
     const auto chain = [&](uint32_t start, uint32_t count, std::vector<Entry::Run>& runs)
     {
+        if (count > left) return false;
+        left -= count;
         uint32_t block = start;
         for (uint32_t i = 0; i < count; i++)
         {

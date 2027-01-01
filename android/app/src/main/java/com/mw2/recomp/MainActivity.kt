@@ -75,6 +75,17 @@ class MainActivity : PadActivity() {
     /** The game version this app plays, as the version line names it. */
     private var discVersion = ""
 
+    /** The version line without what a title update in use adds to it ([withUpdate]): the app's version and the disc's. */
+    private var versionLine = ""
+
+    /**
+     * [text] with the title update Call of Duty 4's multiplayer is played as
+     * while the player's own package of it is in use (Add DLC): the disc's
+     * version is then the campaign's alone. The other games' lines stay as
+     * they were.
+     */
+    private fun withUpdate(text: String): String = UpdateNeeds.versionLine(text, Title.titleId, Title.isCod4 && TitleUpdate.inUse)
+
     /** Whether the detail card is the Play entry's, which changes when an install finishes. */
     private var detailIsPlay = false
 
@@ -175,7 +186,8 @@ class MainActivity : PadActivity() {
                 isTu6() -> "TITLE UPDATE 6"
                 else -> "DISC VERSION 1.0.557"
             }
-            versionTag.text = "$name · vcode $code · $tu · $discVersion"
+            versionLine = "$name · vcode $code · $tu · $discVersion"
+            versionTag.text = withUpdate(versionLine)
         } catch (_: Throwable) {
         }
         // The About screen: the notice and the one-line ask for a star.
@@ -245,14 +257,13 @@ class MainActivity : PadActivity() {
                 if (Title.MULTIPLAYER.installed(prefs.gameDirectory)) pickMode()
                 return@setOnClickListener
             }
-            // World at War's is a level of its campaign's executable, which
-            // the menus list once the campaign is finished; Black Ops' three
-            // are levels of its campaign's executable too, and the player
-            // picks one (runtime/waw_zombies.cpp).
+            // World at War's are levels of its campaign's executable: the
+            // disc's one, which the menus list once the campaign is finished,
+            // and those of the player's packs, which they never list. Black
+            // Ops' three are levels of its campaign's executable too
+            // (runtime/waw_zombies.cpp). The player picks one of several.
             if (Title.isWaw || Title.isBo1) {
-                if (Title.CAMPAIGN.installed(prefs.gameDirectory)) {
-                    if (Title.isBo1) pickZombies() else startGame(Title.CAMPAIGN, level = "nazi_zombie_prototype")
-                }
+                if (Title.CAMPAIGN.installed(prefs.gameDirectory)) pickZombies()
                 return@setOnClickListener
             }
             if (Title.MULTIPLAYER.installed(prefs.gameDirectory)) startGame(Title.MULTIPLAYER, TitleUpdate.zombiesLaunchData)
@@ -333,7 +344,7 @@ class MainActivity : PadActivity() {
         }
         modsButton.setOnClickListener {
             select(modsButton)
-            showDetail(getString(R.string.entry_mods), getString(R.string.mods_detail_phone))
+            showDetail(getString(R.string.entry_mods), getString(R.string.mods_own_files) + "\n\n" + getString(R.string.mods_detail_phone))
             startActivity(
                 Intent(this, SettingsActivity::class.java).apply {
                     putExtra(SettingsActivity.EXTRA_TAB, SettingsActivity.TAB_FILES)
@@ -421,7 +432,7 @@ class MainActivity : PadActivity() {
      * had 60 frames a second on a 120 Hz screen with nothing to say why.
      */
     private fun showDisplayHeld() {
-        val limit = prefs.fpsLimit
+        val limit = prefs.runLimit
         val now = DisplayRate.heldAt(shownDisplay(), limit)
         if (now == null) {
             displayNotice.visibility = android.view.View.GONE
@@ -464,7 +475,7 @@ class MainActivity : PadActivity() {
         // The launcher asks for the mode the game will ask for (the limit may
         // have been changed in Settings since), and says so when the system
         // has not given it after the moment a mode change takes.
-        DisplayRate.request(window, shownDisplay(), prefs.fpsLimit)
+        DisplayRate.request(window, shownDisplay(), prefs.runLimit)
         handler.postDelayed({ showDisplayHeld() }, DISPLAY_SETTLE_MS)
         // Back from an install the Play card started: it said a disc was
         // found, and the game is there now.
@@ -945,17 +956,20 @@ class MainActivity : PadActivity() {
         // The player's own map packs, and Exo Zombies while the update they
         // need is in use. Compatibility Packs still to add are counted on
         // the entry itself: the multiplayer is the disc's until they are
-        // there, and the title would not say why.
+        // there, and the title would not say why. Call of Duty 4's update
+        // has neither: its multiplayer is the update's or the disc's, which
+        // the version line says.
         TitleUpdate.refresh(this)
+        versionTag.text = withUpdate(versionLine)
         dlcButton.visibility = if (installed && Dlc.offered) android.view.View.VISIBLE else android.view.View.GONE
         dlcButton.text = TitleUpdate.missingPacks.size.let { missing ->
             if (missing == 0) getString(R.string.entry_dlc) else getString(R.string.entry_dlc_missing, missing)
         }
-        zombiesButton.visibility = if (installed && (TitleUpdate.inUse || (Title.isGhosts && Title.MULTIPLAYER.installed(gameDirectory)) || ((Title.isWaw || Title.isBo1) && Title.CAMPAIGN.installed(gameDirectory)))) android.view.View.VISIBLE else android.view.View.GONE
+        zombiesButton.visibility = if (installed && ((TitleUpdate.inUse && !Title.isCod4 && !Title.isWaw) || (Title.isGhosts && Title.MULTIPLAYER.installed(gameDirectory)) || ((Title.isWaw || Title.isBo1) && Title.CAMPAIGN.installed(gameDirectory)))) android.view.View.VISIBLE else android.view.View.GONE
         if (Title.isBo2) zombiesButton.visibility = if (installed && Title.MULTIPLAYER.installed(gameDirectory)) android.view.View.VISIBLE else android.view.View.GONE
         // Modern Warfare 3's Special Ops levels of the packs, which the
         // disc's menus have no entries for (docs/dlc.md).
-        val packLevels = installed && Title.CAMPAIGN.carried && Title.CAMPAIGN.installed(gameDirectory) && Dlc.levels(this).isNotEmpty()
+        val packLevels = installed && Title.isMw3 && Title.CAMPAIGN.carried && Title.CAMPAIGN.installed(gameDirectory) && Dlc.levels(this).isNotEmpty()
         packLevelsButton.visibility = if (packLevels) android.view.View.VISIBLE else android.view.View.GONE
         sizeLeftColumn()
 
@@ -1204,12 +1218,18 @@ class MainActivity : PadActivity() {
         return File(directory).name
     }
 
-    /** Black Ops' Zombies entry: the disc's three, each a level of the campaign's executable; a console lists the last two once unlocked. */
+    /**
+     * Black Ops' and World at War's Zombies entry: the disc's levels of the campaign's executable and, for World at
+     * War with its title update in use, the packs' (they are for that version, docs/dlc.md).
+     */
     private fun pickZombies() {
-        val levels = listOf("Kino der Toten" to "zombie_theater", "\"Five\"" to "zombie_pentagon", "Dead Ops Arcade" to "zombietron")
+        val packs = if (Title.isWaw && TitleUpdate.inUse) Dlc.levels(this) else emptyList()
+        val levels = if (Title.isWaw) listOf(Dlc.Level("nazi_zombie_prototype", "Nacht der Untoten")) + packs
+        else listOf(Dlc.Level("zombie_theater", "Kino der Toten"), Dlc.Level("zombie_pentagon", "\"Five\""), Dlc.Level("zombietron", "Dead Ops Arcade"))
+        if (levels.size == 1) return startGame(Title.CAMPAIGN, level = levels[0].level)
         PadScreens.dialog(this)
             .setTitle(R.string.entry_zombies)
-            .setItems(levels.map { it.first }.toTypedArray()) { _, which -> startGame(Title.CAMPAIGN, level = levels[which].second) }
+            .setItems(levels.map { it.name }.toTypedArray()) { _, which -> startGame(Title.CAMPAIGN, level = levels[which].level) }
             .setNegativeButton(R.string.cancel, null)
             .show()
     }
@@ -1273,7 +1293,7 @@ class MainActivity : PadActivity() {
     private fun playDetail(): String {
         val gameDirectory = prefs.gameDirectory
         return if (firstTitle.installed(gameDirectory)) {
-            getString(R.string.play_installed, discVersion.lowercase(), gameDirectory)
+            getString(R.string.play_installed, withUpdate(discVersion).lowercase(), gameDirectory)
         } else {
             status.text.toString()
         }
@@ -1390,6 +1410,38 @@ class MainActivity : PadActivity() {
         count.setOnSeekBarChangeListener(changed)
         skill.setOnSeekBarChangeListener(changed)
         against.setOnCheckedChangeListener { _, on -> prefs.botsAgainstPlayers = on }
+
+        if (Title.hasBotClasses) {
+            view.findViewById<android.view.View>(R.id.bot_class_group).visibility = android.view.View.VISIBLE
+            val classLabel: TextView = view.findViewById(R.id.bot_class_label)
+            val classBar: android.widget.SeekBar = view.findViewById(R.id.bot_class)
+            val stops = BotClassPool.stops(Title.isMw2)
+            val mw2Names = resources.getStringArray(R.array.bot_classes_mw2)
+            fun classText(place: Int): String {
+                val code = stops[place]
+                val name = when (code) {
+                    BotClassPool.NO_RIOT_SHIELD -> getString(R.string.bot_class_no_shield)
+                    BotClassPool.ALL -> getString(R.string.bot_class_all)
+                    else -> {
+                        val number = code.toIntOrNull() ?: 1
+                        if (Title.isMw2 && number in 1..mw2Names.size) "$number · ${mw2Names[number - 1]}"
+                        else getString(R.string.bot_class_number, number)
+                    }
+                }
+                return getString(R.string.bot_class, name)
+            }
+            classBar.max = stops.size - 1
+            classBar.progress = BotClassPool.place(prefs.botClass, Title.isMw2)
+            classLabel.text = classText(classBar.progress)
+            classBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: android.widget.SeekBar, value: Int, fromUser: Boolean) {
+                    classLabel.text = classText(value)
+                    if (fromUser) prefs.botClass = stops[value]
+                }
+                override fun onStartTrackingTouch(bar: android.widget.SeekBar) = Unit
+                override fun onStopTrackingTouch(bar: android.widget.SeekBar) = Unit
+            })
+        }
 
         PadScreens.dialog(this)
             .setTitle(R.string.bots_title)

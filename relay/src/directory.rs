@@ -26,7 +26,7 @@ pub struct Listing {
 }
 
 impl Listing {
-    fn value(&self, id: u32) -> Option<u32> {
+    pub fn value(&self, id: u32) -> Option<u32> {
         self.attributes.iter().find(|(key, _)| *key == id).map(|(_, value)| *value)
     }
 
@@ -119,6 +119,16 @@ impl Directory {
         self.listings.contains_key(&host)
     }
 
+    pub fn sequence(&self, host: u64) -> u32 {
+        self.sequences.get(&host).copied().unwrap_or(0)
+    }
+
+    /// Restores a listing and its sequence number during a graceful handoff.
+    pub fn restore(&mut self, host: u64, sequence: u32, listing: Listing) {
+        self.sequences.insert(host, sequence);
+        self.listings.insert(host, listing);
+    }
+
     fn newer(&mut self, host: u64, sequence: u32) -> bool {
         match self.sequences.get_mut(&host) {
             Some(newest) if sequence <= *newest => false,
@@ -139,6 +149,32 @@ mod tests {
     use super::*;
 
     const HERE: Realm = Realm { title: 0x41560817, version: 136 };
+
+    #[test]
+    fn a_search_that_takes_nothing_counts_everyone_it_saw() {
+        let mut directory = Directory::default();
+        directory.put(1, 1, listing(5, 8, &[]));
+        directory.put(2, 1, listing(5, 8, &[]));
+        let mut tally = Tally::default();
+        assert!(directory.search(HERE, 0, 0, &[], 0, &mut tally).is_empty(), "nothing may be taken");
+        assert_eq!(tally.listed, 2, "and it is said of them still");
+        assert_eq!(tally.full, 0, "with no room asked, none is full");
+    }
+
+    #[test]
+    fn the_asker_and_the_other_realm_are_not_of_the_tally() {
+        let mut directory = Directory::default();
+        let other = Realm { title: 0x415608CB, version: 1 };
+        directory.put(1, 1, listing(5, 0, &[]));
+        directory.put(2, 1, Listing { realm: other, ..listing(5, 0, &[]) });
+        let mut tally = Tally::default();
+        directory.search(other, 1, 1, &[], 50, &mut tally);
+        assert_eq!(tally.listed, 1, "only the realm searched is counted");
+        assert_eq!(tally.full, 1);
+        let mut mine = Tally::default();
+        directory.search(other, 2, 1, &[], 50, &mut mine);
+        assert_eq!(mine.listed, 0, "a copy never finds itself");
+    }
 
     fn listing(rtt: u16, open: u32, attributes: &[(u32, u32)]) -> Listing {
         Listing {

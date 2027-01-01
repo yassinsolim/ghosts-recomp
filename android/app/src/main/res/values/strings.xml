@@ -13,6 +13,7 @@
     <string name="entry_mods">MODS</string>
     <string name="entry_tu6">GET TU6 BUILD</string>
     <string name="entry_tu0">GET TU0 BUILD</string>
+    <string name="mods_own_files">The app includes no mods and downloads none. This is only for compatible mod files you already have.</string>
     <string name="mods_detail_phone">Extra maps, weapons and modes for this install\'s game version: their .ff, .pak and .bik files are copied into the game folder. Script mods (Modern Warfare 3) go in the game folder\'s mods folder, one folder per mod with its .gsc scripts, and run when mods.txt there lists the folder\'s name; remove the line to turn a mod off. Plugins for the console are left alone.</string>
     <string name="tu6_detail_phone">Title Update 6, which mods need, as its own app beside this one (MW2 Campaign TU6 / MW2 Multiplayer TU6) on the releases page. TU6 plays only with TU6, never with this disc-version (TU0) build. The TU6 app installs from the same disc, then downloads the update itself.</string>
     <string name="tu0_detail_phone">The disc-version build, which phones and crossplay started with, as its own app beside this one on the releases page. It plays only with disc-version copies, never with this title-update one.</string>
@@ -129,6 +130,8 @@
     <string name="dlc_remove_ask">Remove this package from the phone (%1$.2f GB)? Your copy on the console is not touched.</string>
     <string name="dlc_check_damaged">%1$s is damaged: its header is not what its own checksum says (a copy that broke, or a file that was changed). If the same file is refused again, the file itself is at fault: make a new copy from your console.</string>
     <string name="dlc_check_block_source">%1$s is damaged: a block of it is not what its hash says (a copy that broke, or a file that was changed). It was not added. If the same file is refused again, the file itself is at fault: make a new copy from your console.</string>
+    <string name="dlc_add_anyway">Add anyway</string>
+    <string name="dlc_add_anyway_ask">You can still add this as it is: %1$s. The pack may be modified or broken: the game can crash with it or miss parts of it, and it stays marked as damaged here. A new copy from your console is the safe way.</string>
     <string name="dlc_check_incomplete">%1$s is incomplete: copy it again from your console.</string>
     <string name="dlc_check_other_game">%1$s is for another game (%2$s), not this one.</string>
     <string name="dlc_check_other_kind">%1$s is not a map pack or title update of this game.</string>
@@ -261,7 +264,18 @@
     <string name="fov_hint">85° is recommended for ultrawide 20:9 mobile displays. (65° was original 16:9 console FOV).</string>
     <string name="fps_limit">Frame-rate limit: %1$d FPS</string>
     <string name="fps_limit_auto">Frame-rate limit: Auto (%1$d, or the fastest this device keeps)</string>
-    <string name="fps_limit_hint">Auto starts at the screen\'s rate and settles on what this device keeps; a number is held whatever happens. Only the rates this screen can show are offered.</string>
+    <string name="fps_limit_hint">Auto starts at the screen\'s rate and settles on what this device keeps; a number is held whatever happens. The power mode may set a lower rate. Only the rates this screen can show are offered. 40 is even on a 120 Hz screen and 45 on a 90 Hz one; on other screens they look less even.</string>
+    <!-- the power mode (PowerMode.kt): a name, and one line saying what it does -->
+    <string name="section_power_mode">Power mode</string>
+    <string name="power_balanced">Balanced</string>
+    <string name="power_balanced_line">60 frames a second where the FPS limit is Auto; menus are drawn at %1$d</string>
+    <string name="power_quiet_60">Quiet 60</string>
+    <string name="power_quiet_60_line">At most %1$d frames a second with a %2$d%% 3D scene and sharp HUD, for cool, quiet play</string>
+    <string name="power_saver">Battery saver</string>
+    <string name="power_saver_line">At most %1$d frames a second and a smaller 3D scene, for longer play and less heat</string>
+    <string name="power_performance">Performance</string>
+    <string name="power_performance_line">The screen\'s fastest rate, in menus too</string>
+    <string name="power_mode_hint">Works on top of the preset and the settings below, which stay as you set them. It takes effect the next time the game starts.</string>
     <string name="held_to">Held to %1$d FPS: this is what the device keeps here</string>
     <!-- A toast, of which Android 12 and later show two lines: on the AYN Thor the sentence it was ended at "are sh…". -->
     <string name="display_held">Screen held at %1$d Hz by the system: %1$d FPS, not %2$d. See the launcher.</string>
@@ -295,6 +309,8 @@
     <string name="sharpening_hint">Sharpens the picture as it is enlarged to the screen, which gives back some of the detail the enlarging blurs; 80 to 100% is nearest a picture drawn at the screen\'s own size. The game is then shown at the screen\'s full resolution whatever the resolution scale says. It costs a third to half a millisecond of the graphics chip\'s time a frame: a few frames a second where the chip is already at its limit.</string>
     <string name="show_stats">Show the performance counter</string>
     <string name="show_stats_hint">A small line in the top corner of the game: frames a second, the time a frame takes, and whether the frame-rate limit, the graphics chip or the processor is what holds the frame rate where it is. Tap it for more. It can also be turned on and off in the game\'s menu.</string>
+    <string name="stats_extras">Battery temperature and memory in the counter</string>
+    <string name="stats_extras_hint">Adds the battery’s temperature and the memory the app uses to the performance counter’s line.</string>
     <string name="stats_place">Counter position</string>
     <string name="stats_place_top_left">Top left</string>
     <string name="stats_place_top_center">Top center</string>
@@ -325,19 +341,29 @@
     <string name="touch_controls_hint">Off is for playing with a controller, and stays off until it is turned on again: here, or in the game\'s menu, which Select and Start together open on a controller and the Menu button at the top right opens by touch.</string>
     <string name="use_gamepad">Use a physical controller</string>
     <string name="gamepad_hint">Turn this off to ignore controllers entirely. Some phones report an accessory, or their own sensors, as a gamepad with a stick that is not centred, which makes the character walk on its own.</string>
+    <string name="keyboard_mouse">Keyboard and mouse</string>
+    <string name="keyboard_mouse_hint">Play with a USB or Bluetooth keyboard (WASD, Space, Shift, R, C, Q, G) and mouse (click the game to capture aim; press Esc to release).</string>
     <string name="swap_face_buttons">Swap A/B and X/Y on controllers</string>
     <string name="swap_face_buttons_hint">For controllers lettered the Nintendo way. The button your controller sends as A works as B and B as A, X as Y and Y as X, in the game and in this app\'s menus. The game\'s own button prompts are not redrawn: a prompt that shows A is now pressed with the button that was B.</string>
+    <string name="pad_flip_triggers">Flip bumpers and triggers (L1/R1 ↔ L2/R2)</string>
+    <string name="pad_flip_triggers_hint">Aim and fire with the bumpers (LB/RB) and throw equipment with the triggers (LT/RT). Works on every controller.</string>
+    <string name="pad_tactical">Tactical layout (swap B and Right Stick)</string>
+    <string name="pad_tactical_hint">Crouch, prone or slide by clicking the right stick (R3), and melee with B.</string>
     <string name="vibration">Vibration</string>
     <string name="invert_horizontal">Invert looking left and right</string>
     <string name="invert_vertical">Invert looking up and down</string>
     <string name="invert_hint">Each applies to a finger dragged on the look area and to the gyroscope.</string>
     <string name="invert_pad_horizontal">Controller: invert the right stick left and right</string>
     <string name="invert_pad_hint">For a physical controller\'s right stick only, and off by default. The games have their own invert option for looking up and down on a controller (in their controls options) and none for left and right, so turn up and down round there, not here, or it is inverted twice.</string>
+    <string name="pad_dead_zone">Controller: stick dead zone: %1$s</string>
+    <string name="pad_dead_zone_hint">How far a stick has to move from its centre before it counts. Turn it up if the view or the character drifts while nobody touches the stick; a full push is still a full push. Auto is as before. The games have a small dead zone of their own besides, which this cannot take away.</string>
     <string name="touch_look">Touch look sensitivity: %1$d° a centimetre, half a turn in %2$.1f screen widths</string>
     <string name="touch_look_hint">Drag on the right half of the screen to look. The view turns by how far the finger moves, the same however fast it moves and on every phone. A finger that pressed a button there (Fire, the face buttons) and is dragged off it turns the view too, so you can go on aiming while you fire.</string>
     <string name="touch_look_vertical">Up and down: %1$d%% of sideways</string>
     <string name="touch_look_aiming">While aiming: %1$d%% of the sensitivity</string>
     <string name="touch_look_aiming_hint">For as long as Aim is held. A sight\'s zoom slows the turn besides, as the game slows a controller\'s stick.</string>
+    <string name="pad_aiming">Controller and gyroscope while aiming: %1$d%%</string>
+    <string name="pad_aiming_hint">The share of their turn that the right stick and the gyroscope have for as long as Aim (the left trigger) is held. A finger has its own, above. Above 100 a stick gets to its full speed with less of a push and turns no faster than that.</string>
     <string name="tap_to_fire">Tap the look area to fire</string>
     <string name="tap_to_fire_hint">A short tap where you look fires a shot, without reaching for the Fire button.</string>
     <string name="aim_when_firing">Aim when firing (touch)</string>
@@ -347,7 +373,7 @@
     <string name="floating_stick">Floating movement stick</string>
     <string name="floating_stick_hint">The movement stick appears where your left thumb first touches the left side of the screen, and follows it, instead of sitting in one place.</string>
     <string name="auto_sprint">Auto-sprint</string>
-    <string name="auto_sprint_hint">Hold the movement stick at its edge for a moment and sprint (the left stick click) is pressed for you; pull back and it is let go.</string>
+    <string name="auto_sprint_hint">Push the movement stick all the way forward for a moment and sprint (the left stick click) is pressed for you; pull it back or turn it aside and it is let go.</string>
     <string name="look_sprint">Double-tap the look area to sprint</string>
     <string name="look_sprint_hint">Tap the look area twice quickly and sprint (the left stick click) is pressed for you. The second touch still turns the view as usual, and the sprint button keeps working. It does nothing while “Tap the look area to fire” is on: a tap there fires instead.</string>
     <string name="look_sprint_unavailable">Not used while “Tap the look area to fire” is on</string>
@@ -365,7 +391,7 @@
     <string name="invert_gyro_vertical">Gyroscope: invert looking up and down</string>
     <string name="invert_gyro_vertical_hint">Turns only the gyroscope\'s up and down round, on top of Invert looking up and down above (which turns a finger and the gyroscope together). If the view goes the wrong way when you tip the phone but a swipe goes the right way, turn this on. The game\'s own Invert option reaches neither the gyroscope nor a finger. Off by default.</string>
     <string name="gyro_missing">This device has no gyroscope the app can read.</string>
-    <string name="edit_controls_where">The on-screen pad is edited in the game: pause and choose “Edit controls”.</string>
+    <string name="edit_controls_where">The same editor is in the game: pause and choose “Edit controls”.</string>
     <string name="forget_install">Forget the installed files</string>
     <string name="forget_explained">The files stay on the phone; the app simply stops using them, and the next install can point somewhere else.</string>
     <string name="section_storage">Storage</string>
@@ -421,6 +447,20 @@
         <item>Veteran</item>
     </string-array>
     <string name="bots_against_players">All bots against the players</string>
+    <string name="bot_class">Bot classes: %1$s</string>
+    <string name="bot_class_all">All classes</string>
+    <string name="bot_class_no_shield">No Riot Shield</string>
+    <string name="bot_class_number">Class %1$d</string>
+    <string-array name="bot_classes_mw2" translatable="false">
+        <item>Grenadier</item>
+        <item>First Recon</item>
+        <item>Overwatch</item>
+        <item>Scout Sniper</item>
+        <item>Riot Control</item>
+    </string-array>
+    <string name="bot_backfill">Backfill empty online lobbies with bots</string>
+    <string name="bot_backfill_hint">When you host a public match and too few players join within about 12 seconds, computer players with ordinary-looking names fill it and the match starts. One leaves for every player who joins, and comes back when a player leaves. Rank and unlocks stay as the game gives them. Takes effect the next time the game starts.</string>
+    <string name="bot_backfill_players">Fill up to %1$d players</string>
     <string name="section_match_options">Match options</string>
     <string name="match_options_hint">For the matches this device hosts: everybody in them plays by these, and a match somebody else hosts is played by that host\'s. Game Setup in the game has the rest, and now shows its Alternate Modes (Gun Game, Infected, One in the Chamber, Juggernaut, Team Juggernaut, Drop Zone). They take effect the next time the game starts.</string>
     <string name="match_gravity">Gravity: %1$d</string>
@@ -545,6 +585,23 @@
     <string name="social_list_full">There is no room for another friend or request.</string>
     <string name="social_not_now">This cannot be done right now.</string>
     <string name="social_failed">The friends server refused this.</string>
+    <string name="social_cloud_hint">A friends server that has gamer cards also gets the achievements you earn and the texts you write on your card. Other players there can see them.</string>
+    <string name="card_title">Your gamer card</string>
+    <string name="card_gamerscore">Gamerscore</string>
+    <string name="card_code">Friend code</string>
+    <string name="card_motto">Motto</string>
+    <string name="card_bio">Bio</string>
+    <!-- The most characters it may have -->
+    <string name="card_ask">Other players can read this. At most %1$d characters.</string>
+    <string name="card_games">Recent games</string>
+    <string name="card_unlocked">Achievements: %1$d</string>
+    <string name="compare_title">Compare achievements</string>
+    <string name="compare_you">You</string>
+    <string name="compare_count">Achievements: %1$d of %2$d</string>
+    <string name="recent_title">Recent players</string>
+    <string name="recent_add">Add %1$s as a friend</string>
+    <!-- A gamerscore: "1,250G" -->
+    <string name="achievements_all_games">Gamerscore in all games: %1$s</string>
     <string name="lobby_code">Private lobby code</string>
     <string name="lobby_code_yours">My lobby</string>
     <string name="lobby_code_join">Join with a code</string>
@@ -555,11 +612,22 @@
     <string name="lobby_code_looking">Looking for the lobby\u2026</string>
     <string name="lobby_code_found">Lobby found: joining.</string>
     <string name="lobby_code_not_found">Nobody has a lobby open with this code.</string>
+    <string name="live_lobbies">Live lobbies</string>
+    <string name="live_lobbies_hint">Choose a lobby to join it. The number is its players and its places; bots make room for players.</string>
+    <string name="live_lobbies_asking">Asking the server\u2026</string>
+    <string name="live_lobbies_none">No open lobby in this game right now. Look for a match in the game, and yours is listed here for others.</string>
+    <string name="live_lobbies_silent">This server has no list of open lobbies.</string>
+    <string name="live_lobbies_gone">This lobby is full or closed.</string>
+    <!-- %1$d is how many people play a game -->
+    <string name="live_lobbies_players">Playing: %1$d</string>
+    <!-- %1$s is "3/12", players and places -->
+    <string name="live_lobbies_bots">%1$s, bots: %2$d</string>
     <string name="max_rank">Max rank 70</string>
     <string name="unlock_all">Unlock everything</string>
     <string name="prestige_up">Prestige +1</string>
     <string name="cheats_done">%1$s: %2$d file(s) changed. Restart the match to play on them.</string>
     <string name="cheats_failed">Cheat failed: %1$s</string>
+    <string name="cheats_no_stats">No multiplayer progress is saved on this device yet. Play a multiplayer match, close the game and try again.</string>
     <string name="lan_peers">LAN players: %1$d</string>
 
     <!-- self-update -->
@@ -606,6 +674,8 @@
     <string name="menu_degrees_per_cm">%1$d° a cm</string>
     <string name="menu_look_vertical">Up and down</string>
     <string name="menu_look_aiming">While aiming</string>
+    <string name="menu_pad_aiming">Controller and gyroscope while aiming</string>
+    <string name="menu_pad_dead_zone">Controller: stick dead zone</string>
     <string name="menu_gyro_sensitivity">Gyroscope sensitivity</string>
     <string name="menu_factor">%1$.2f×</string>
     <string name="menu_look_note">Drag on the right half of the screen to look: the view turns by how far the finger moves. Hold Fire and drag to aim while firing. Each setting is felt on the next swipe.</string>
@@ -725,6 +795,12 @@
     <string name="edit_selected">%1$s — drag to move, pinch to resize</string>
     <string name="edit_selected_fixed">%1$s — drag to move</string>
     <string name="edit_hint">Hidden controls are shown faintly here so they can be turned back on.</string>
+    <string name="edit_all">With none picked, size and opacity change them all.</string>
+    <string name="edit_presets">Layouts</string>
+    <string name="preset_default">Default</string>
+    <string name="preset_compact">Compact</string>
+    <string name="preset_claw">4-finger claw</string>
+    <string name="edit_move_panel">Move panel</string>
     <string name="size">Size</string>
     <string name="opacity">Opacity</string>
     <string name="shown">Shown</string>

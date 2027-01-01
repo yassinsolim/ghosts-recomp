@@ -346,7 +346,7 @@ namespace
 
     Mount DeviceOf(const std::string& device)
     {
-#ifdef COD4_TITLE
+#if defined(COD4_TITLE) || defined(WAW_TITLE)
         // Call of Duty 4's disc executable lists a map pack, mounts it and
         // closes it again at once: it only notes that the player has one.
         // It asks for every fastfile on the disc alone ("D:\%s.ff"); the
@@ -354,6 +354,8 @@ namespace
         // sold after. So a file the disc has not is looked for in the
         // player's packages. (Found before the lock: looking for them reads
         // folders, and may mount.)
+        // World at War's disc executables keep a pack mounted, and still ask
+        // for its fastfiles on the disc alone (docs/dlc.md).
         static const std::vector<std::shared_ptr<ReadVolume>> packs = DownloadedContentVolumes();
 #endif
 #ifdef AW_TITLE
@@ -375,7 +377,7 @@ namespace
         auto it = g_mounts.find(device);
         if (it != g_mounts.end()) return it->second;
         Mount disc{ GameRoot(), Disc(), false };
-#ifdef COD4_TITLE
+#if defined(COD4_TITLE) || defined(WAW_TITLE)
         disc.joined = packs;
 #endif
 #ifdef AW_TITLE
@@ -595,6 +597,26 @@ namespace
     // ("mp_meltdown.ipak"); its other image packs begin with neither prefix.
     std::mutex g_levelLock;
     std::string g_level;
+    // Black Ops' and Black Ops II's front end, a level of its own called
+    // "frontend" with a world behind its menus: from its fastfile to the next
+    // level's "<level>_load".
+    std::atomic<bool> g_frontEnd{ false };
+#if defined(BO2_TITLE) && !defined(BO2_TITLE_MP)
+    // Black Ops II's campaign has no "<level>_load": its levels are their own
+    // fastfiles ("angola.ff", docs/BO2-SCOPE.md), streamed in pieces
+    // ("angola_gump_*.ff") that are not one, and Strike Force's and the
+    // challenge's are "so_" and "su_". Without this its front end never ended
+    // and the whole campaign was held to MW2_MENU_FPS (menu_rate.h).
+    bool Bo2CampaignLevel(const std::string& name)
+    {
+        static const char* const kLevels[] = { "afghanistan", "angola", "angola_2", "blackout", "haiti", "karma",
+                                               "karma_2", "la_1", "la_1b", "la_2", "monsoon", "nicaragua", "pakistan",
+                                               "pakistan_2", "pakistan_3", "panama", "panama_2", "panama_3", "yemen" };
+        for (const char* level : kLevels)
+            if (name == level) return true;
+        return (name.starts_with("so_") || name.starts_with("su_")) && name.find("_gump_") == std::string::npos;
+    }
+#endif
 
     void NoteLevel(const std::string& relative)
     {
@@ -614,6 +636,18 @@ namespace
                                          name.compare(dot, std::string::npos, ".bik") != 0))
             return;
         name.resize(dot);
+        if (name == "frontend")
+        {
+            if (!g_frontEnd.exchange(true, std::memory_order_relaxed)) LOGI("level: the front end");
+            return;
+        }
+#if defined(BO2_TITLE) && !defined(BO2_TITLE_MP)
+        if (Bo2CampaignLevel(name))
+        {
+            if (g_frontEnd.exchange(false, std::memory_order_relaxed)) LOGI("level: %s, the front end is over", name.c_str());
+            return;
+        }
+#endif
         static const std::string kEnd = "_load";
         if (name.size() <= kEnd.size() || name.compare(name.size() - kEnd.size(), kEnd.size(), kEnd) != 0) return;
         name.resize(name.size() - kEnd.size());
@@ -624,6 +658,7 @@ namespace
                 if (name.size() > 4 && name.compare(0, 4, language) == 0) { name.erase(0, 4); break; }
         static const std::string kUpdate = "patch_";
         if (name.size() > kUpdate.size() && name.compare(0, kUpdate.size(), kUpdate) == 0) name.erase(0, kUpdate.size());
+        g_frontEnd.store(false, std::memory_order_relaxed);
         std::lock_guard lock(g_levelLock);
         if (name == g_level) return;
         g_level = name;
@@ -846,6 +881,8 @@ std::string kernel::LevelAsked()
     std::lock_guard lock(g_levelLock);
     return g_level;
 }
+
+bool kernel::AtFrontEnd() { return g_frontEnd.load(std::memory_order_relaxed); }
 
 void kernel::UnmountDevice(const std::string& name)
 {

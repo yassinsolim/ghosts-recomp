@@ -213,6 +213,11 @@ class Prefs(context: Context) {
         get() = store.getBoolean(KEY_SHOW_STATS, true)
         set(value) = store.edit().putBoolean(KEY_SHOW_STATS, value).apply()
 
+    /** The battery's temperature and the app's memory on the performance counter's line (StatsExtras). Off: the line stays short. */
+    var statsExtras: Boolean
+        get() = store.getBoolean(KEY_STATS_EXTRAS, false)
+        set(value) = store.edit().putBoolean(KEY_STATS_EXTRAS, value).apply()
+
     /** The popup an achievement earned in the game shows over its picture (AchievementToast). */
     var achievementPopups: Boolean
         get() = store.getBoolean(KEY_ACHIEVEMENT_POPUPS, true)
@@ -281,11 +286,10 @@ class Prefs(context: Context) {
 
     /**
      * The frame-rate limits this screen is offered, slowest first
-     * (FrameRates.limits): 30 and those faster it has a mode for, 20 and 25
-     * on a small chip, and the one saved
-     * where that is none of them (45, which an older version offered, or a
-     * limit kept from another screen): the player's choice is shown as it
-     * is and stays.
+     * (FrameRates.limits): 30 and those faster it has a mode for, 40 and 45
+     * between them, 20 and 25 on a small chip, and the one saved where that
+     * is none of them (a limit kept from another screen): the player's
+     * choice is shown as it is and stays.
      */
     val fpsLimits: List<Int>
         get() = FrameRates.limits(displayModes, smallChip, savedLimit)
@@ -311,8 +315,25 @@ class Prefs(context: Context) {
         }
 
     /**
+     * The cap a run is given: [fpsLimit] under the power mode, which may be
+     * lower than the one the player chose and never changes it.
+     */
+    val runLimit: Int
+        get() = PowerMode.limit(powerMode, fpsLimit, displayModes)
+
+    /** The most frames a second a run in PowerMode.SAVER draws on this screen. */
+    val saverLimit: Int
+        get() = PowerMode.saverLimit(displayModes)
+
+    /** How much of the battery a run may use (PowerMode). No part of a preset. */
+    var powerMode: Int
+        get() = store.getInt(KEY_POWER_MODE, PowerMode.BALANCED).coerceIn(PowerMode.BALANCED, PowerMode.QUIET_60)
+        set(value) = store.edit().putInt(KEY_POWER_MODE, value.coerceIn(PowerMode.BALANCED, PowerMode.QUIET_60)).apply()
+
+    /**
      * Whether the cap is the runtime's to lower (MW2_FPS_AUTO): the player
-     * has chosen none. The run then starts at the screen's fastest rate and
+     * has chosen none. The run then starts at the screen's fastest rate, or
+     * at the power mode's where that is slower (PowerMode.steps), and
      * is held to a slower one of [fpsSteps] when it has not kept up for ten
      * seconds (runtime/adaptive.h): a phone that draws 62 frames a second
      * under a cap of 120 shows them at uneven steps, and 60 evenly.
@@ -326,24 +347,23 @@ class Prefs(context: Context) {
     }
 
     /**
-     * Where a run that follows the device starts (FrameRates.start): the
-     * first of [fpsSteps]. The runtime starts its governor at the first of
-     * MW2_FPS_STEPS but leaves the frame limiter at MW2_FPS_LIMIT until the
-     * governor changes it, so the two must say the same: the screen's fastest
-     * rate on every chip but an Adreno 6xx gen1, whose run starts at 60.
+     * Where a run that follows the device starts: the first of [fpsSteps].
+     * The runtime starts its governor at the first of MW2_FPS_STEPS but
+     * leaves the frame limiter at MW2_FPS_LIMIT until the governor changes
+     * it, so the two must say the same.
      */
     private val autoLimit: Int
-        get() = FrameRates.start(displayModes, FrameRates.adreno6xxGen1Chip)
+        get() = fpsSteps.first()
 
     /**
      * The rates a run that follows the device may be held to, fastest first
      * (MW2_FPS_STEPS, FrameRates.steps): the cap it starts at, and under it
      * every rate the screen has a mode for and the half of each, down to 30.
      * Each is one the screen shows evenly, a frame for one of its blanks or
-     * for two.
+     * for two. The power mode takes the fastest of them away (PowerMode.steps).
      */
     val fpsSteps: List<Int>
-        get() = FrameRates.steps(displayModes, FrameRates.adreno6xxGen1Chip)
+        get() = PowerMode.steps(powerMode, FrameRates.steps(displayModes, FrameRates.adreno6xxGen1Chip), displayModes)
 
     /**
      * The rates of the screen's modes, slowest first (MW2_DISPLAY_MODES): what
@@ -531,13 +551,13 @@ class Prefs(context: Context) {
      * app (GameActivity.sharePerformance).
      */
     fun graphicsSummary(): List<String> = listOf(
-        "preset $graphicsPresetName",
+        "preset $graphicsPresetName, power mode ${PowerMode.name(powerMode)}",
         "resolution ${(resolutionScale * 100).toInt()}%, internal multiplier ${renderScale}x, 3D scene " +
             arrayOf("follows the load", "whole (chosen)", "at ${GraphicsPresets.SMALLER_PERCENT}% (chosen)")[scene] +
             ", sharpening $sharpening%" +
             ", anti-aliasing ${AntiAliasing.logName(antiAliasing)}, fill ${if (fillScreen) "on" else "off"}",
         "FPS limit " + (if (fpsFollowsDevice) "auto (starts at $fpsLimit, may go to one of ${fpsSteps.joinToString("/")})"
-        else "$fpsLimit (chosen)") +
+        else "$fpsLimit (chosen)" + (if (runLimit != fpsLimit) ", $runLimit by the power mode" else "")) +
             ", sun shadows " + arrayOf("auto (measured)", "on (chosen)", "off (chosen)")[sunShadows] +
             (if (Title.hasDepthOfFieldSwitch) ", depth of field ${if (depthOfField) "on" else "off (chosen)"}" else "") +
             ", field of view $fov",
@@ -592,6 +612,11 @@ class Prefs(context: Context) {
         get() = store.getBoolean(KEY_GAMEPAD, true)
         set(value) = store.edit().putBoolean(KEY_GAMEPAD, value).apply()
 
+    /** Hardware Bluetooth/USB keyboard and Pointer Capture mouse input ([KeyboardMouseInput]). */
+    var keyboardMouseEnabled: Boolean
+        get() = store.getBoolean(KEY_KEYBOARD_MOUSE, true)
+        set(value) = store.edit().putBoolean(KEY_KEYBOARD_MOUSE, value).apply()
+
     /**
      * "Swap A/B and X/Y on controllers" (PadButtonSwap): the button a
      * controller sends as A acts as B and B as A, X as Y and Y as X, in the
@@ -600,6 +625,16 @@ class Prefs(context: Context) {
     var swapFaceButtons: Boolean
         get() = store.getBoolean(KEY_SWAP_FACE_BUTTONS, false)
         set(value) = store.edit().putBoolean(KEY_SWAP_FACE_BUTTONS, value).apply()
+
+    /** Swap bumpers (L1/R1) with triggers (L2/R2) on controllers ([PadLayout]). */
+    var flipPadTriggers: Boolean
+        get() = store.getBoolean(KEY_FLIP_PAD_TRIGGERS, false)
+        set(value) = store.edit().putBoolean(KEY_FLIP_PAD_TRIGGERS, value).apply()
+
+    /** Tactical controller layout: swap B and Right Stick click ([PadLayout]). */
+    var tacticalPadLayout: Boolean
+        get() = store.getBoolean(KEY_TACTICAL_PAD_LAYOUT, false)
+        set(value) = store.edit().putBoolean(KEY_TACTICAL_PAD_LAYOUT, value).apply()
 
     var vibration: Boolean
         get() = store.getBoolean(KEY_VIBRATION, true)
@@ -696,6 +731,26 @@ class Prefs(context: Context) {
         get() = store.getBoolean(LookInvert.KEY_PAD_HORIZONTAL, false)
         set(value) = store.edit().putBoolean(LookInvert.KEY_PAD_HORIZONTAL, value).apply()
 
+    /**
+     * How much of a physical controller's sticks around the centre is
+     * nothing, in percent of the stick; [StickDeadZone.AUTOMATIC] unless the
+     * player chose.
+     */
+    var padDeadZone: Int
+        get() = store.getInt(KEY_PAD_DEAD_ZONE, StickDeadZone.AUTOMATIC).coerceIn(StickDeadZone.AUTOMATIC, StickDeadZone.MAX)
+        set(value) = store.edit()
+            .putInt(KEY_PAD_DEAD_ZONE, value.coerceIn(StickDeadZone.AUTOMATIC, StickDeadZone.MAX)).apply()
+
+    /**
+     * The share of its turn a right stick and the gyroscope have while the
+     * left trigger is held (runtime/android/input.cpp, SetAimShare); a
+     * finger on the look area has [touchLookAiming].
+     */
+    var padAiming: Float
+        get() = store.getFloat(KEY_PAD_AIMING, 1.0f).coerceIn(PAD_AIMING_LEAST, PAD_AIMING_MOST)
+        set(value) = store.edit()
+            .putFloat(KEY_PAD_AIMING, value.coerceIn(PAD_AIMING_LEAST, PAD_AIMING_MOST)).apply()
+
     /** A tap on the look area fires a shot. */
     var tapToFire: Boolean
         get() = store.getBoolean(KEY_TAP_TO_FIRE, false)
@@ -717,7 +772,7 @@ class Prefs(context: Context) {
         get() = store.getBoolean(KEY_FLOATING_STICK, false)
         set(value) = store.edit().putBoolean(KEY_FLOATING_STICK, value).apply()
 
-    /** The movement stick pushed to its edge for a moment presses the game's sprint, the left stick's click (AutoSprint). */
+    /** The movement stick held forward at its edge for a moment presses the game's sprint, the left stick's click (AutoSprint). */
     var autoSprint: Boolean
         get() = store.getBoolean(KEY_AUTO_SPRINT, false)
         set(value) = store.edit().putBoolean(KEY_AUTO_SPRINT, value).apply()
@@ -1189,6 +1244,20 @@ class Prefs(context: Context) {
         get() = store.getBoolean(KEY_BOTS_AGAINST_PLAYERS, false)
         set(value) = store.edit().putBoolean(KEY_BOTS_AGAINST_PLAYERS, value).apply()
 
+    /** Which default classes bots may draw from (`MW2_BOT_CLASS`, [BotClassPool]). */
+    var botClass: String
+        get() = BotClassPool.normalize(store.getString(KEY_BOT_CLASS, null), Title.isMw2)
+        set(value) = store.edit().putString(KEY_BOT_CLASS, BotClassPool.normalize(value, Title.isMw2)).apply()
+
+    /** Bots in a public lobby this device hosts and nobody joins, and how many players they fill it up to (BotBackfill). */
+    var botBackfill: Boolean
+        get() = store.getBoolean(KEY_BOT_BACKFILL, true)
+        set(value) = store.edit().putBoolean(KEY_BOT_BACKFILL, value).apply()
+
+    var botBackfillPlayers: Int
+        get() = store.getInt(KEY_BOT_BACKFILL_PLAYERS, BotBackfill.USUAL).coerceIn(BotBackfill.FEWEST, BotBackfill.MOST)
+        set(value) = store.edit().putInt(KEY_BOT_BACKFILL_PLAYERS, value.coerceIn(BotBackfill.FEWEST, BotBackfill.MOST)).apply()
+
     /**
      * Modern Warfare 3's multiplayer: what the matches this device hosts are
      * played with (MW2_MATCH_*, runtime/match_options.cpp) -- gravity (800 is
@@ -1382,6 +1451,7 @@ class Prefs(context: Context) {
         private const val KEY_SOCIAL = "social"
         private const val KEY_SOCIAL_ADDRESS = "socialAddress"
         private const val KEY_FPS_LIMIT = "fpsLimit"
+        private const val KEY_POWER_MODE = "powerMode"
         private const val KEY_SUN_SHADOWS = "sunShadows"
         private const val KEY_SMALL_GPU = "smallGpu"
         private const val KEY_RESOLUTION = "resolutionScale"
@@ -1407,6 +1477,7 @@ class Prefs(context: Context) {
         val DETAIL_BIASES = intArrayOf(1, 2, 4)
         private const val KEY_TEXTURE_MB = "textureBudgetMB"
         private const val KEY_SHOW_STATS = "showStats"
+        private const val KEY_STATS_EXTRAS = "statsExtras"
         private const val KEY_SAMPLE_COUNTS = "sampleCounts"
         private const val KEY_ACHIEVEMENT_POPUPS = "achievementPopups"
         private const val KEY_ACHIEVEMENT_SOUND = "achievementSound"
@@ -1419,8 +1490,15 @@ class Prefs(context: Context) {
         private const val KEY_VOICE_LANGUAGE = "voiceLanguage"
         private const val KEY_TOUCH = "touchControls"
         private const val KEY_GAMEPAD = "gamepad"
+        private const val KEY_KEYBOARD_MOUSE = "keyboardMouse"
         private const val KEY_SWAP_FACE_BUTTONS = "swapFaceButtons"
+        private const val KEY_FLIP_PAD_TRIGGERS = "flipPadTriggers"
+        private const val KEY_TACTICAL_PAD_LAYOUT = "tacticalPadLayout"
         private const val KEY_VIBRATION = "vibration"
+        private const val KEY_PAD_DEAD_ZONE = "padDeadZone"
+        private const val KEY_PAD_AIMING = "padAiming"
+        const val PAD_AIMING_LEAST = 0.25f
+        const val PAD_AIMING_MOST = 1.5f
         private const val KEY_TOUCH_LOOK = "touchLookDegreesPerCm"
         private const val KEY_TOUCH_LOOK_VERTICAL = "touchLookVertical"
         private const val KEY_TOUCH_LOOK_AIMING = "touchLookAiming"
@@ -1488,6 +1566,9 @@ class Prefs(context: Context) {
         private const val KEY_BOT_COUNT = "botCount"
         private const val KEY_BOT_SKILL = "botSkill"
         private const val KEY_BOTS_AGAINST_PLAYERS = "botsAgainstPlayers"
+        private const val KEY_BOT_CLASS = "botClass"
+        private const val KEY_BOT_BACKFILL = "botBackfill"
+        private const val KEY_BOT_BACKFILL_PLAYERS = "botBackfillPlayers"
         private const val KEY_MAP_VOTE = "mapVote"
         /**
          * A server has 18 slots and the host keeps one. Advanced Warfare's

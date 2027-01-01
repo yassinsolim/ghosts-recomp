@@ -2,6 +2,8 @@ package com.mw2.recomp
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
@@ -28,6 +30,13 @@ class NetworkSwitchesTest {
         assertEquals("lan", NetworkSwitches.backend(Prefs.NETWORK_ONLINE, "  "))
         assertEquals("lan", NetworkSwitches.backend(Prefs.NETWORK_LAN, relay))
         assertEquals("none", NetworkSwitches.backend(Prefs.NETWORK_OFF, relay))
+    }
+
+    /** Special Ops, Two Player Online, is the campaign executable's. */
+    @Test
+    fun modernWarfare2sCampaignRunIsGivenTheNetwork() {
+        assumeTrue(Title.isMw2)
+        assertTrue(Title.coopOnline)
     }
 
     @Test
@@ -88,5 +97,16 @@ class NetworkSwitchesTest {
         for (mode in Prefs.NETWORK_MODES) for (live in listOf(false, true)) {
             assertFalse(switches(mode, liveSignIn = live).containsKey("MW2_LIVE"))
         }
+    }
+
+    @Test
+    fun thePasswordIsAlwaysEmptyAndTheChoicesAreTheThree() {
+        // No password is asked of any relay (a public one, docs/switches.md);
+        // it is written empty in every mode.
+        for (mode in Prefs.NETWORK_MODES) {
+            assertEquals("", switches(mode)["MW2_SERVER_PASSWORD"])
+        }
+        // And the three choices are what the settings hold.
+        assertEquals(setOf(Prefs.NETWORK_ONLINE, Prefs.NETWORK_LAN, Prefs.NETWORK_OFF), Prefs.NETWORK_MODES.toSet())
     }
 }

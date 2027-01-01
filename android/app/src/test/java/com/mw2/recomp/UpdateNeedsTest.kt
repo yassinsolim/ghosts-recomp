@@ -162,8 +162,6 @@ class UpdateNeedsTest {
         val none = buildList {
             add(mw2)
             add(mw3)
-            add(cod4)
-            add(waw)
             add(bo1)
             add(ghosts)
         }
@@ -178,10 +176,44 @@ class UpdateNeedsTest {
     }
 
     @Test
-    fun onlyTheTwoGamesThatPlayAnUpdateNeedOne() {
+    fun aGameWithoutAnUpdateHereNeedsNone() {
         assertNotNull(UpdateNeeds.need(aw))
         assertNotNull(UpdateNeeds.need(bo3))
+        assertNotNull(UpdateNeeds.need(cod4))
         assertNull(UpdateNeeds.need(0x12345678L))
+    }
+
+    // ---- Call of Duty 4: the update's number is in the package's name -----------------
+
+    @Test
+    fun callOfDuty4ReadsItsUpdateNumberFromThePackageName() {
+        // Title update 4's header carries version 1, the disc's, so the number at the end of the name decides.
+        assertEquals(4, UpdateNeeds.need(cod4)!!.number)
+        assertEquals(4, UpdateNeeds.numberInName("Call of Duty 4 Modern Warfare Title Update #4"))
+        assertNull(UpdateNeeds.numberInName("Call of Duty 4 Modern Warfare Title Update"))
+        assertTrue(UpdateNeeds.verdict(cod4, 1, "Call of Duty 4 Modern Warfare Title Update #4") is UpdateNeeds.Verdict.Fits)
+        assertTrue(UpdateNeeds.verdict(cod4, 1, "Call of Duty 4 Modern Warfare Title Update #3") is UpdateNeeds.Verdict.Wrong)
+        // No number in the name: the package cannot be told apart here, and the patch decides when the code is built.
+        assertTrue(UpdateNeeds.verdict(cod4, 1, "Title Update") is UpdateNeeds.Verdict.Unverified)
+        assertTrue(UpdateNeeds.verdict(cod4, 1) is UpdateNeeds.Verdict.Unverified)
+    }
+
+    @Test
+    fun worldAtWarReadsItsUpdateNumberFromThePackageName() {
+        // Title update 7's header carries version 8, the disc's.
+        assertEquals(7, UpdateNeeds.need(waw)!!.number)
+        assertTrue(UpdateNeeds.verdict(waw, 8, "Call of Duty: World at War Title Update #7") is UpdateNeeds.Verdict.Fits)
+        assertTrue(UpdateNeeds.verdict(waw, 8, "Call of Duty: World at War Title Update #6") is UpdateNeeds.Verdict.Wrong)
+        assertTrue(UpdateNeeds.verdict(waw, 8, "Title Update") is UpdateNeeds.Verdict.Unverified)
+    }
+
+    @Test
+    fun theVersionLineNamesTheUpdateOnlyWhileItIsInUse() {
+        val line = "COD4 · vcode 1 · NO TITLE UPDATE · DISC VERSION"
+        assertEquals("$line · MULTIPLAYER: TITLE UPDATE 4", UpdateNeeds.versionLine(line, cod4, true))
+        assertEquals(line, UpdateNeeds.versionLine(line, cod4, false))
+        assertEquals(line, UpdateNeeds.versionLine(line, mw3, true))
+        assertEquals("", UpdateNeeds.versionLine("", cod4, true))
     }
 
     // ---- the sentences in every language -------------------------------------------
@@ -214,5 +246,18 @@ class UpdateNeedsTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun theUpdateNumbersInNamesAreTheOnesAtTheirEnds() {
+        // The number the name ends in, as the console's downloads have them:
+        // up to three digits, with the blanks about it as the line is.
+        assertEquals(4, UpdateNeeds.numberInName("Call of Duty 4 Modern Warfare Title Update #4"))
+        assertEquals(18, UpdateNeeds.numberInName(" Call of Duty 4 Title Update #18 "))
+        assertNull(UpdateNeeds.numberInName("Call of Duty 4 Title Update #"))
+        assertNull(UpdateNeeds.numberInName("Call of Duty 4 Title Update #4th"))
+        assertNull(UpdateNeeds.numberInName("Call of Duty 4 Title Update #1234"))
+        // A package whose name ends in another's number is refused by it.
+        assertTrue(UpdateNeeds.verdict(cod4, 1, "Call of Duty 4 Title Update #5") is UpdateNeeds.Verdict.Wrong)
     }
 }

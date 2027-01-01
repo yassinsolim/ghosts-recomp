@@ -136,10 +136,10 @@ LARGEST_BLOB = 20 * 1024 * 1024
 GAMES = {
     "mw3": ("public-hist", "README.md", "android-release.yml", "com.mw3.recomp", ("mw3", "mw3mp")),
     "mw2": ("mw2-public", "README-MW2.md", "android-release-mw2.yml", "com.mw2.recomp", ("mw2", "mw2mp")),
-    "cod4": ("cod4-public", "README-COD4.md", "android-release-cod4.yml", "com.cod4.recomp", ("cod4", "cod4mp")),
+    "cod4": ("cod4-public", "README-COD4.md", "android-release-cod4.yml", "com.cod4.recomp", ("cod4", "cod4mp", "cod4mptu4")),
     "aw": ("aw-public", "README-AW.md", "android-release-aw.yml", "com.aw.recomp", ("aw", "awmp", "awmp17")),
     "bo3": ("bo3-public", "README-BO3.md", "android-release-bo3.yml", "com.bo3.recomp", ("bo3", "bo3zm")),
-    "waw": ("waw-public", "README-WAW.md", "android-release-waw.yml", "com.waw.recomp", ("waw", "wawmp")),
+    "waw": ("waw-public", "README-WAW.md", "android-release-waw.yml", "com.waw.recomp", ("waw", "wawmp", "wawtu7", "wawmptu7")),
     "bo1": ("bo1-public", "README-BO1.md", "android-release-bo1.yml", "com.bo1.recomp", ("bo1", "bo1mp")),
     "ghosts": ("ghosts-public", "README-GHOSTS.md", "android-release-ghosts.yml", "com.ghosts.recomp", ("ghosts", "ghostsmp")),
     "bo2": ("bo2-public", "README-BO2.md", "android-release-bo2.yml", "com.bo2.recomp", ("bo2", "bo2mp", "bo2tu18", "bo2mptu18")),
@@ -162,7 +162,7 @@ DROPPED_FILES = [
     "docs/images/readme/multiplayer-menu.jpg", "docs/images/readme/split-screen.jpg",
     "docs/BO2-SCOPE.md",
 ]
-DROPPED_GLOBS = ["ppc_aw*", "ppc_bo3*", "ppc_waw*", "config/waw*_switch_tables.toml", "ppc_bo1*",
+DROPPED_GLOBS = ["ppc_aw*", "ppc_bo3*", "ppc_waw*", "config/waw*_switch_tables.toml", "config/waw*_switch_tables.tu7.toml", "ppc_bo1*",
                  "config/bo1*_switch_tables.toml", "ppc_ghosts*", "config/ghosts*_switch_tables.toml",
                  "ppc_bo2*", "config/bo2*_switch_tables.toml", "config/bo2*_switch_tables.tu18.toml"]
 # Two earlier launcher icons, wherever they were in the tree, docs/relay.md of 49b20754 (it named games not yet
@@ -362,6 +362,11 @@ def public_text(data, include=frozenset(), known=None):
     for line in data.splitlines(keepends=True):
         mark = PRIVATE_REGION.match(line)
         if mark:
+            if region == frozenset() and mark.group(1) == b"begin" and mark_games(mark.group(2).decode(), known) == frozenset():
+                # Historical intermediate commits merged on android (e.g. #149's CHANGELOG.md)
+                # occasionally placed two already-released game regions back to back without an
+                # intervening end mark; neither carries unreleased content.
+                continue
             if region is not False and mark.group(1) == b"begin" or region is False and mark.group(1) == b"end":
                 raise Refused(f"a file's {line.strip().decode('utf-8', 'replace')!r} is out of place")
             if region is False:

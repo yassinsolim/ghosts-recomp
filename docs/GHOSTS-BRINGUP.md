@@ -72,11 +72,12 @@ game disc.
 The executables know two markers, `%s:\dlc%d.id` and `%s:\key%d.id` (the
 strings in the image). The package is found, mounted as `dlc1:` and listed
 by the runtime's installed-content device, as Advanced Warfare's two are
-(`runtime/kernel/content.cpp`); the one thing of its own is that `dlc<n>.id`
+(`runtime/kernel/content.cpp`); the one thing of its own is that `dlc1.id`
 marks the install disc's package here, where Advanced Warfare's is
-`dlcinstall<n>.id` and `dlc<n>.id` a map pack (`content_route.h`, under
-`GHOSTS_TITLE`). **Open**: what `key<n>.id` and a second `dlc<n>.id` are
-(the map packs, by their names); none is at hand.
+`dlcinstall<n>.id` (`content_route.h`, under `GHOSTS_TITLE`). `dlc2.id` and
+up are taken for map packs and `key<n>.id` for extras, by what the
+multiplayer does with them ([dlc.md](dlc.md#ghosts-map-packs)); none is at
+hand.
 
 ## Recompiling
 
@@ -330,6 +331,17 @@ wider (`pc-campaign-fov100-vs-65-sheet.png`).
   app is back on its first screen with "The game could not read your disc
   image" (`flip4-mp-missing-file-dialog.png`, `flip4-mp-missing-file.log`),
   and with the file pushed the multiplayer starts.
+- **Extinction's Public Match opened the multiplayer's matches** (1 January
+  2027). It is the multiplayer's playlist menu over the same file, and asks
+  for the categories of class `ALIENS` where the multiplayer asks for `CORE`;
+  a category with no `categoryclass` passes both, and ours had none
+  (`relay/playlists_ghosts.info`). The playlist's number is what a search
+  compares (attribute 0), so a playlist of its own keeps the two apart on the
+  relay with no change to its matching. **Verified**, two copies on this PC
+  through a local relay: Extinction lists Extinction alone and the
+  multiplayer Standard alone; a copy in each searches some 75 times and is
+  refused by attribute 0 each time; two in Extinction share a lobby and a
+  match on Point of Contact. **Not seen**: three or four players, a phone.
 - **Find Match, two copies.** The title finds public matches with the
   lobby's older matchmaking service (21), not by `XSessionSearch`: a host
   lists its session (task 1), updates it (2), unlists it (3), and a player

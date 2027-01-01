@@ -165,6 +165,9 @@ namespace android::input
     // aiming. Which way each axis turns is the app's (LookInvert.kt): the
     // degrees come here already signed.
     void SetLookSettings(float degreesX, float degreesY, float sightsFactor, int gyroMode);
+    // The share of its turn a right stick (a physical pad's or the on-screen one) and the gyroscope have
+    // while the left trigger is held, 0.25 to 1.5; 1 changes nothing. A finger's is sightsFactor above.
+    void SetAimShare(float share);
 
     // From a physical pad. `user` is 0..3, as the console numbers them.
     void SetHardwarePad(uint32_t user, const Pad& pad);
@@ -303,6 +306,9 @@ namespace android::perf
     void TrimMemory(int level);
     // The other half of it, when the run comes back.
     void RestoreMemory();
+    // What the process holds and the phone has left, for the log and the
+    // performance report.
+    std::string MemoryLine();
     // MW2_TEXTURE_BUDGET_MB under a running title (the app's in-game menu):
     // the texture cache's budget from now on, or with 0 the one this device
     // is given unasked.

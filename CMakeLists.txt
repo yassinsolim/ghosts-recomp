@@ -64,6 +64,8 @@ if(BUILD_TESTING)
     mw3_runtime_test(kernel_objects_test ${MW2_OBJECTS_SOURCES})
     mw3_runtime_test(kernel_files_test runtime/kernel/files.cpp runtime/kernel/volume.cpp ${MW2_OBJECTS_SOURCES}
                      runtime/kernel/durable.cpp runtime/kernel/dirty_disc.cpp runtime/install/crypto.cpp launcher/disc.cpp)
+    # A title update's package: read, and refused when its blocks lead in a circle.
+    mw3_runtime_test(update_package_test launcher/package.cpp)
     # The same as Advanced Warfare's runtimes have it: with its language
     # folders (runtime/kernel/files.cpp, LanguageName), the campaign's and
     # the multiplayer's.
@@ -79,6 +81,16 @@ if(BUILD_TESTING)
         set_tests_properties(kernel_files_${awTest}_test PROPERTIES TIMEOUT 60)
     endforeach()
     target_compile_definitions(kernel_files_awmp_test PRIVATE AW_TITLE_MP=1)
+    # Black Ops II's campaign: where its front end ends (files.cpp, NoteLevel).
+    add_executable(kernel_files_bo2_test tests/kernel_files_test.cpp runtime/kernel/files.cpp runtime/kernel/volume.cpp
+                   ${MW2_OBJECTS_SOURCES} runtime/kernel/durable.cpp runtime/kernel/dirty_disc.cpp runtime/install/crypto.cpp launcher/disc.cpp)
+    target_include_directories(kernel_files_bo2_test PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/tests/stubs")
+    target_compile_definitions(kernel_files_bo2_test PRIVATE MW3_TITLE=1 BO1_TITLE=1 BO2_TITLE=1)
+    if(Threads_FOUND)
+        target_link_libraries(kernel_files_bo2_test PRIVATE Threads::Threads)
+    endif()
+    add_test(NAME kernel_files_bo2_test COMMAND kernel_files_bo2_test)
+    set_tests_properties(kernel_files_bo2_test PROPERTIES TIMEOUT 60)
     # Ghosts: built as Advanced Warfare's are, and its language packs' reads are not
     # Advanced Warfare's chatter's (GHOSTS_TITLE in runtime/kernel/files.cpp).
     add_executable(kernel_files_ghosts_test tests/kernel_files_test.cpp runtime/kernel/files.cpp runtime/kernel/volume.cpp
@@ -90,6 +102,31 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME kernel_files_ghosts_test COMMAND kernel_files_ghosts_test)
     set_tests_properties(kernel_files_ghosts_test PROPERTIES TIMEOUT 60)
+    # Which package is which to Ghosts' executables, by the same rules.
+    add_executable(content_route_ghosts_test tests/content_route_test.cpp)
+    target_include_directories(content_route_ghosts_test PRIVATE "${CMAKE_SOURCE_DIR}")
+    target_compile_definitions(content_route_ghosts_test PRIVATE GHOSTS_TITLE=1)
+    add_test(NAME content_route_ghosts_test COMMAND content_route_ghosts_test)
+    # A map pack's fastfiles asked for on the disc: found in the packages for
+    # the titles that ask there alone, and for no other.
+    set(discPacksTests plain cod4)
+    list(APPEND discPacksTests waw)
+    foreach(discPacks ${discPacksTests})
+        set(discPacksTest disc_packs_${discPacks}_test)
+        add_executable(${discPacksTest} tests/disc_packs_test.cpp runtime/kernel/files.cpp runtime/kernel/volume.cpp
+                       ${MW2_OBJECTS_SOURCES} runtime/kernel/durable.cpp runtime/kernel/dirty_disc.cpp runtime/install/crypto.cpp launcher/disc.cpp)
+        target_include_directories(${discPacksTest} PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/tests/stubs")
+        target_compile_definitions(${discPacksTest} PRIVATE DISC_PACKS_NAME="${discPacks}")
+        if(NOT discPacks STREQUAL "plain")
+            string(TOUPPER ${discPacks} discPacksTitle)
+            target_compile_definitions(${discPacksTest} PRIVATE ${discPacksTitle}_TITLE=1 DISC_PACKS_JOINED=1)
+        endif()
+        if(Threads_FOUND)
+            target_link_libraries(${discPacksTest} PRIVATE Threads::Threads)
+        endif()
+        add_test(NAME ${discPacksTest} COMMAND ${discPacksTest})
+        set_tests_properties(${discPacksTest} PROPERTIES TIMEOUT 60)
+    endforeach()
     # Which of Advanced Warfare's executables is given which of a player's
     # packages: the rules alone, on packages the test names.
     mw3_runtime_test(content_route_test)
@@ -108,7 +145,8 @@ if(BUILD_TESTING)
     # in the player's inventory.
     mw3_runtime_test(aw_unlock_items_test)
     mw3_runtime_test(kernel_dpc_test runtime/kernel/dpc.cpp ${MW2_OBJECTS_SOURCES})
-    mw3_runtime_test(kernel_xam_test runtime/kernel/xam.cpp ${MW2_OBJECTS_SOURCES} runtime/kernel/dirty_disc.cpp)
+    mw3_runtime_test(kernel_xam_test runtime/kernel/xam.cpp ${MW2_OBJECTS_SOURCES} runtime/kernel/dirty_disc.cpp
+                     runtime/kernel/durable.cpp)
     mw3_runtime_test(kernel_sync_test runtime/kernel/sync.cpp ${MW2_OBJECTS_SOURCES})
     # The kernel's waits again with an event's set letting the waiting
     # threads go itself, as the console's kernel does (T_SET_LETS_GO in
@@ -123,8 +161,8 @@ if(BUILD_TESTING)
     # update on its own 10 ms timer) while the game is held: the real wait imports against a fake guest.
     mw3_runtime_test(kernel_wait_hold_test runtime/kernel/sync_objects.cpp ${MW2_OBJECTS_SOURCES})
     # World at War's job workers while the game is held (runtime/waw_job_wait.cpp), in each of its
-    # two executables, with the idle wait off (the multiplayer's, and the test's default) and on
-    # (the campaign's on a phone): the real hook against a fake guest, a thread that goes round.
+    # two executables, with the idle wait off (the test's default) and on (both on a phone): the
+    # real hook against a fake guest, a thread that goes round.
     foreach(wawExe sp mp)
         add_executable(waw_job_wait_${wawExe}_test tests/waw_job_wait_test.cpp runtime/waw_job_wait.cpp ${MW2_OBJECTS_SOURCES})
         target_include_directories(waw_job_wait_${wawExe}_test PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/tests/stubs")
@@ -154,6 +192,16 @@ if(BUILD_TESTING)
         endforeach()
     endforeach()
     target_compile_definitions(jq_wait_hold_mp_test PRIVATE BO1_TITLE_MP=1)
+    # The back end's wait for the frame it presented to be shown (runtime/swap_wait.cpp): with the
+    # sleeping wait off (as the Thor has it) the rounds come as fast as the processor takes them and
+    # nothing sleeps; with it on (a K56's) a not-yet within 50 us of the last sleeps, as the title's
+    # other yields do.
+    mw3_runtime_test(swap_wait_test runtime/swap_wait.cpp ${MW2_OBJECTS_SOURCES})
+    target_compile_definitions(swap_wait_test PRIVATE MW3_TITLE=1 BO3_TITLE=1)
+    foreach(swapMode off sleeping)
+        add_test(NAME swap-wait-${swapMode} COMMAND swap_wait_test ${swapMode})
+        set_tests_properties(swap-wait-${swapMode} PROPERTIES TIMEOUT 60)
+    endforeach()
     mw3_runtime_test(kernel_input_test runtime/kernel/input.cpp runtime/console_queue.cpp)
     mw3_runtime_test(kernel_profile_test runtime/kernel/profile.cpp runtime/kernel/durable.cpp)
     add_test(NAME kernel-input-scripted COMMAND kernel_input_test scripted)
@@ -166,6 +214,12 @@ if(BUILD_TESTING)
     mw3_runtime_test(gpu_command_processor_test runtime/gpu/command_processor.cpp)
     # The camouflage pack reader, on packs the test writes.
     mw3_runtime_test(camo_packs_test runtime/camo_packs.cpp)
+    # The launcher's .env: a hand-written file's own lines kept, and a write that falls short leaving it as it was.
+    mw3_runtime_test(launcher_settings_test launcher/settings.cpp runtime/kernel/durable.cpp)
+    # The launcher's rename of a profile and choice of the first controller's: saves/profiles.txt, and a write that falls short.
+    mw3_runtime_test(launcher_profiles_test launcher/profile.cpp runtime/kernel/durable.cpp launcher/disc.cpp runtime/install/crypto.cpp)
+    # The player's choice of custom camouflage per slot, kept in saves/custom_camos.txt, and a write that falls short.
+    mw3_runtime_test(camo_choices_test runtime/camo_choices.cpp runtime/kernel/durable.cpp)
     # Advanced Warfare's and Black Ops III's stepped-over instructions against
     # their definitions.
     # They are written against the recompiler's register types, so the check
@@ -264,7 +318,7 @@ endif()
 # default_mp.xex (the multiplayer). Each is recompiled into its own tree by
 # build.sh (TITLE=sp|mp), and the runtime names the title's functions through
 # runtime/title.h, which this definition selects.
-set(MW2_TITLE "sp" CACHE STRING "Which executable to build: sp, mp, mw3, mw3mp, cod4, cod4mp, aw, awmp, awmp17, bo3, bo3zm, waw, wawmp, bo1, bo1mp, ghosts, ghostsmp, bo2, bo2mp, bo2tu18, or bo2mptu18")
+set(MW2_TITLE "sp" CACHE STRING "Which executable to build: sp, mp, mw3, mw3mp, cod4, cod4mp, cod4mptu4, aw, awmp, awmp17, bo3, bo3zm, waw, wawmp, wawtu7, wawmptu7, bo1, bo1mp, ghosts, ghostsmp, bo2, bo2mp, bo2tu18, or bo2mptu18")
 # Modern Warfare 3's two executables are titles of their own: mw3 is its
 # campaign (default.xex) and mw3mp its multiplayer (default_mp.xex,
 # docs/MW3-MP-BRINGUP.md). MW2_IS_MW3 is set for both.
@@ -272,6 +326,9 @@ set(MW2_TITLE "sp" CACHE STRING "Which executable to build: sp, mp, mw3, mw3mp, 
 # the way Modern Warfare 3's are -- the disc's executable, a hook only where
 # runtime/title.h has an entry for it -- so MW2_IS_MW3 and MW3_TITLE are set
 # for them too, and MW2_IS_COD4 and COD4_TITLE say what is their own.
+# cod4mptu4 is its multiplayer as title update 4 makes it (COD4_TU4 beside
+# COD4_TITLE_MP; docs/title-updates.md). The update leaves the campaign's
+# image as the disc has it, so the campaign has no build of the update.
 # Advanced Warfare's are aw and awmp (docs/AW-BRINGUP.md), built the same way,
 # with MW2_IS_AW and AW_TITLE for what is their own. awmp17 is its multiplayer
 # as title update 17 makes it, which the downloadable content needs
@@ -282,7 +339,9 @@ set(MW2_TITLE "sp" CACHE STRING "Which executable to build: sp, mp, mw3, mw3mp, 
 # BO3_TITLE (BO3_TITLE_ZM).
 # World at War's are waw (default.xex: the campaign and Nazi Zombies) and
 # wawmp (default_mp.xex; docs/WAW-BRINGUP.md), the disc's, built the same
-# way, with MW2_IS_WAW and WAW_TITLE (WAW_TITLE_MP).
+# way, with MW2_IS_WAW and WAW_TITLE (WAW_TITLE_MP). wawtu7 and wawmptu7 are
+# the same two as title update 7 makes them (WAW_TU7), which the map packs
+# are for.
 # Black Ops' are bo1 (default.xex: the campaign and Zombies) and bo1mp
 # (default_mp.xex; docs/BO1-BRINGUP.md), the disc's, built the same way, with
 # MW2_IS_BO1 and BO1_TITLE (BO1_TITLE_MP).
@@ -329,14 +388,17 @@ elseif(MW2_TITLE STREQUAL "mw3" OR MW2_TITLE STREQUAL "mw3mp")
     else()
         set(MW2_PPC_DIR "${CMAKE_SOURCE_DIR}/ppc_mw3")
     endif()
-elseif(MW2_TITLE STREQUAL "cod4" OR MW2_TITLE STREQUAL "cod4mp")
+elseif(MW2_TITLE STREQUAL "cod4" OR MW2_TITLE STREQUAL "cod4mp" OR MW2_TITLE STREQUAL "cod4mptu4")
     set(MW2_IS_MW3 ON)
     set(MW2_IS_COD4 ON)
     if(NOT MW3_RECOMP_ONLY)
         message(FATAL_ERROR "Call of Duty 4 configures as Modern Warfare 3 does: -DMW3_RECOMP_ONLY=ON -DMW3_LINK_PROBE=ON")
     endif()
     add_compile_definitions(MW3_TITLE=1 COD4_TITLE=1)
-    if(MW2_TITLE STREQUAL "cod4mp")
+    if(MW2_TITLE STREQUAL "cod4mptu4")
+        set(MW2_PPC_DIR "${CMAKE_SOURCE_DIR}/ppc_cod4_mp_tu4")
+        add_compile_definitions(COD4_TITLE_MP=1 COD4_TU4=1)
+    elseif(MW2_TITLE STREQUAL "cod4mp")
         set(MW2_PPC_DIR "${CMAKE_SOURCE_DIR}/ppc_cod4_mp")
         add_compile_definitions(COD4_TITLE_MP=1)
     else()
@@ -371,18 +433,22 @@ elseif(MW2_TITLE STREQUAL "bo3" OR MW2_TITLE STREQUAL "bo3zm")
     else()
         set(MW2_PPC_DIR "${CMAKE_SOURCE_DIR}/ppc_bo3")
     endif()
-elseif(MW2_TITLE STREQUAL "waw" OR MW2_TITLE STREQUAL "wawmp")
+elseif(MW2_TITLE MATCHES "^waw(mp)?(tu7)?$")
     set(MW2_IS_MW3 ON)
     set(MW2_IS_WAW ON)
     if(NOT MW3_RECOMP_ONLY)
         message(FATAL_ERROR "World at War configures as Modern Warfare 3 does: -DMW3_RECOMP_ONLY=ON -DMW3_LINK_PROBE=ON")
     endif()
     add_compile_definitions(MW3_TITLE=1 WAW_TITLE=1)
-    if(MW2_TITLE STREQUAL "wawmp")
+    if(MW2_TITLE MATCHES "^wawmp")
         set(MW2_PPC_DIR "${CMAKE_SOURCE_DIR}/ppc_waw_mp")
         add_compile_definitions(WAW_TITLE_MP=1)
     else()
         set(MW2_PPC_DIR "${CMAKE_SOURCE_DIR}/ppc_waw")
+    endif()
+    if(MW2_TITLE MATCHES "tu7$")
+        string(APPEND MW2_PPC_DIR "_tu7")
+        add_compile_definitions(WAW_TU7=1)
     endif()
 elseif(MW2_TITLE STREQUAL "bo1" OR MW2_TITLE STREQUAL "bo1mp")
     set(MW2_IS_MW3 ON)
@@ -433,7 +499,7 @@ elseif(MW2_TITLE STREQUAL "bo2" OR MW2_TITLE STREQUAL "bo2mp" OR MW2_TITLE STREQ
         set(MW2_PPC_DIR "${CMAKE_SOURCE_DIR}/ppc_bo2")
     endif()
 else()
-    message(FATAL_ERROR "MW2_TITLE must be sp, mp, mw3, mw3mp, cod4, cod4mp, aw, awmp, awmp17, bo3, bo3zm, waw, wawmp, bo1, bo1mp, ghosts, ghostsmp, bo2, bo2mp, bo2tu18, or bo2mptu18, not '${MW2_TITLE}'")
+    message(FATAL_ERROR "MW2_TITLE must be sp, mp, mw3, mw3mp, cod4, cod4mp, cod4mptu4, aw, awmp, awmp17, bo3, bo3zm, waw, wawmp, wawtu7, wawmptu7, bo1, bo1mp, ghosts, ghostsmp, bo2, bo2mp, bo2tu18, or bo2mptu18, not '${MW2_TITLE}'")
 endif()
 if(MW2_EXTRA_GENERAL)
     add_compile_definitions(PPC_EXTRA_GENERAL=1)
@@ -771,7 +837,7 @@ if(ANDROID)
     # apply the update on the device after copying the disc.
     list(APPEND RUNTIME_SOURCES "${CMAKE_SOURCE_DIR}/launcher/package.cpp")
 endif()
-if(ANDROID OR MW2_TITLE STREQUAL "awmp17" OR MW2_IS_BO3 OR MW2_TITLE MATCHES "tu18$")
+if(ANDROID OR MW2_TITLE STREQUAL "awmp17" OR MW2_TITLE STREQUAL "cod4mptu4" OR MW2_IS_BO3 OR MW2_TITLE MATCHES "tu(7|18)$")
     # XenonRecomp's patcher, which turns the disc's executables into the
     # update's. Present when the tree was recompiled on this machine (build.sh
     # clones it); absent for a bare checkout, where TU6 apps report that the
@@ -792,10 +858,10 @@ if(ANDROID OR MW2_TITLE STREQUAL "awmp17" OR MW2_IS_BO3 OR MW2_TITLE MATCHES "tu
             "${XENON}/thirdparty/libmspack/libmspack/mspack"
             "${XENON}/thirdparty/tiny-AES-c"
             "${XENON}/thirdparty/TinySHA1")
-    elseif(MW2_TITLE STREQUAL "awmp17")
+    elseif(MW2_TITLE STREQUAL "awmp17" OR MW2_TITLE STREQUAL "cod4mptu4" OR MW2_TITLE MATCHES "tu7$")
         # It makes its executable from the disc's and the update's patch at
         # every start (runtime/install/install.cpp).
-        message(FATAL_ERROR "awmp17 needs XenonRecomp/ for its patcher (setup/setup.ps1 or android/fetch_deps.sh clones it)")
+        message(FATAL_ERROR "${MW2_TITLE} needs XenonRecomp/ for its patcher (setup/setup.ps1 or android/fetch_deps.sh clones it)")
     elseif(MW2_TITLE MATCHES "tu18$")
         message(FATAL_ERROR "${MW2_TITLE} needs XenonRecomp/ for its patcher (setup/setup.ps1 or android/fetch_deps.sh clones it)")
     endif()
@@ -866,7 +932,7 @@ target_include_directories(mw2 PRIVATE "${CMAKE_SOURCE_DIR}/runtime")
 # the title, so a release has one list.
 if(MW2_TITLE STREQUAL "mw3mp")
     set(playlists_path "${CMAKE_SOURCE_DIR}/relay/playlists_mw3.info")
-elseif(MW2_TITLE STREQUAL "cod4mp")
+elseif(MW2_TITLE STREQUAL "cod4mp" OR MW2_TITLE STREQUAL "cod4mptu4")
     set(playlists_path "${CMAKE_SOURCE_DIR}/relay/playlists_cod4.info")
 elseif(MW2_TITLE STREQUAL "awmp" OR MW2_TITLE STREQUAL "awmp17")
     set(playlists_path "${CMAKE_SOURCE_DIR}/relay/playlists_aw.info")
@@ -875,7 +941,7 @@ elseif(MW2_TITLE STREQUAL "bo3" OR MW2_TITLE STREQUAL "bo3zm")
 elseif(MW2_TITLE STREQUAL "ghostsmp")
     set(playlists_path "${CMAKE_SOURCE_DIR}/relay/playlists_ghosts.info")
 # Its campaign executable reads the same file for Cooperative and Nazi Zombies.
-elseif(MW2_TITLE STREQUAL "wawmp" OR MW2_TITLE STREQUAL "waw")
+elseif(MW2_IS_WAW)
     set(playlists_path "${CMAKE_SOURCE_DIR}/relay/playlists_waw.info")
 # Its campaign executable reads the same file for Zombies.
 elseif(MW2_TITLE STREQUAL "bo1mp" OR MW2_TITLE STREQUAL "bo1")
@@ -1306,6 +1372,10 @@ if(MW2_USE_SDL)
         ${ZONE_SOURCES} ${MAPPORT_SOURCES} "${MW2_ZONE_DEFS_SOURCE}"
         # The game's own shader build, for the compile pass (launcher/precompile.cpp).
         "${CMAKE_SOURCE_DIR}/runtime/gpu/vulkan/pipeline.cpp"
+        # pipeline.cpp asks it what the driver is to sample itself (vk::bc::AdrenoMode).
+        "${CMAKE_SOURCE_DIR}/runtime/gpu/vulkan/bc_decoder.cpp"
+        # And how many cores it may compile on (platform::CoreCount).
+        "${CMAKE_SOURCE_DIR}/runtime/platform.cpp"
         "${CMAKE_SOURCE_DIR}/runtime/gpu/vulkan/shader_build.cpp"
         "${CMAKE_SOURCE_DIR}/runtime/gpu/vulkan/shader_marker.cpp"
         "${CMAKE_SOURCE_DIR}/runtime/gpu/vulkan/shader_translator.cpp"
@@ -1313,6 +1383,9 @@ if(MW2_USE_SDL)
         "${CMAKE_SOURCE_DIR}/runtime/install/crypto.cpp"
         "${CMAKE_SOURCE_DIR}/runtime/install/xex.cpp"
         "${CMAKE_SOURCE_DIR}/runtime/install/spawn.cpp"
+        # The launcher's .env and saves/profiles.txt are written whole beside themselves and renamed
+        # (launcher/settings.cpp, launcher/profile.cpp).
+        "${CMAKE_SOURCE_DIR}/runtime/kernel/durable.cpp"
         "${imgui_SOURCE_DIR}/imgui.cpp"
         "${imgui_SOURCE_DIR}/imgui_draw.cpp"
         "${imgui_SOURCE_DIR}/imgui_tables.cpp"
@@ -1325,6 +1398,8 @@ if(MW2_USE_SDL)
         "${XENON}/thirdparty/tiny-AES-c/aes.c")
     set_target_properties(launcher PROPERTIES OUTPUT_NAME mw2-launcher)
     target_include_directories(launcher PRIVATE
+        # The runtime's own sources include from here ("gpu/texture.h" in bc_decoder.h).
+        "${CMAKE_SOURCE_DIR}/runtime"
         "${imgui_SOURCE_DIR}" "${imgui_SOURCE_DIR}/backends"
         "${XENON}/XenonUtils" "${XENON}/thirdparty/simde"
         "${XENON}/thirdparty/libmspack/libmspack/mspack"

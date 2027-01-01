@@ -1,6 +1,7 @@
 // Command buffers and their submission: the frame slots, the end of a frame,
 // and the title's occlusion queries, which live and die with the render passes.
 #include "renderer_state.h"
+#include "pixel_windows.h"
 #include "stand_in_constants.h"
 #include "capture.h"
 #include "gpu_time.h"
@@ -8,6 +9,8 @@
 #include "presenter.h"
 #include "texture_cache.h"
 #include "../../log.h"
+#include "../../away.h"
+#include "../../menu_rate.h"
 #include "../../occlusion_reset.h"
 #include "../../pacing_trace.h"
 #include "../../report.h"
@@ -146,6 +149,12 @@ namespace vk::renderer::detail
             const uint32_t nowhere[2]{};
             vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout,
                                     bindings::kTextureSet, 2, sets, dynamicOffsets, nowhere);
+            // The first draw that reads any says where its own are.
+            if (vk::pipeline::PixelWindows())
+            {
+                const pixel_windows::Push push{};
+                vkCmdPushConstants(command, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
+            }
         }
 
         void EndRecordedPass(VkCommandBuffer command)
@@ -297,20 +306,27 @@ namespace vk::renderer::detail
         return true;
     }
 
+    // The dynamic offsets set 2 is bound with: one for each uniform block of
+    // the pixel programs that is not in the windows.
+    uint32_t DynamicOffsets()
+    {
+        if (vk::pipeline::PixelWindows()) return 0;
+        return uint32_t(vk::pipeline::UniformPixelConstants()) + uint32_t(vk::pipeline::PixelRecordBlock());
+    }
+
     // Begins g.command. Sets 1 and 2 -- every texture, and the arena -- are
     // the same for every draw, so they are bound once a command buffer
     // instead of eight million times (bindings.h). Where the pixel constants
     // are a uniform block, set 2 has their place as a dynamic offset: none
     // yet, and a draw that reads them binds the set again at its own
-    // (State::Bound::pixelConstants).
+    // (State::Bound::pixelConstants) or, with windows, names it alone.
     void BeginSegmentBuffer()
     {
         const VkPipelineLayout layout = static_cast<VkPipelineLayout>(vk::pipeline::Layout());
         static_assert(bindings::kArenaSet == bindings::kTextureSet + 1);
         const VkDescriptorSet sets[2] = { static_cast<VkDescriptorSet>(vk::textures::Set()),
                                           g.slots[g.slot].memorySet };
-        const uint32_t dynamicOffsets = uint32_t(vk::pipeline::UniformPixelConstants()) +
-                                        uint32_t(vk::pipeline::PixelRecordBlock());
+        const uint32_t dynamicOffsets = DynamicOffsets();
         Record([=, textures = sets[0], memory = sets[1]](VkCommandBuffer command) {
             BeginRecordedBuffer(command, layout, textures, memory, dynamicOffsets);
         });
@@ -392,8 +408,7 @@ namespace vk::renderer::detail
             const VkPipelineLayout layout = static_cast<VkPipelineLayout>(vk::pipeline::Layout());
             const VkDescriptorSet textures = static_cast<VkDescriptorSet>(vk::textures::Set());
             const VkDescriptorSet memory = slot.memorySet;
-            const uint32_t dynamicOffsets = uint32_t(vk::pipeline::UniformPixelConstants()) +
-                                            uint32_t(vk::pipeline::PixelRecordBlock());
+            const uint32_t dynamicOffsets = DynamicOffsets();
             Record([=, queued = g.command, next = g.gateNext](VkCommandBuffer command) {
                 uint32_t decision;
                 while ((decision = gate->load(std::memory_order_acquire)) == kPending)
@@ -650,7 +665,9 @@ namespace vk::renderer::detail
         NoteFrame(worldDrawn);
         SceneFrame(worldDrawn);
         PrepareShadows();
-        adaptive::Frame(worldDrawn, SceneNow());
+        // Frames held for the app's menu say nothing of what the device sustains.
+        menu_rate::g_policy.Frame(worldDrawn, away::detail::SteadyNs());
+        adaptive::Frame(worldDrawn && !menu_rate::g_held.load(std::memory_order_relaxed), SceneNow());
         SetCutsceneActive(!worldDrawn);
         if (worldDrawn)
         {

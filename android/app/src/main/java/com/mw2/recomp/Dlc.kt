@@ -6,13 +6,16 @@ import android.provider.DocumentsContract
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
  * A player's own downloadable content (docs/dlc.md): the map packs, and for
- * Advanced Warfare and Black Ops III the title update they need, each one
+ * Advanced Warfare and Black Ops III the title update they need, and for
+ * Call of Duty 4 the title update its multiplayer may be played as, each one
  * file as the console keeps it on its hard disk, copied into the dlc folder
  * beside the game folder, where the game looks for a title's content
  * (runtime/kernel/content.cpp) and where Advanced Warfare's install disc's
@@ -30,11 +33,13 @@ object Dlc {
 
     /**
      * Whether this game is played as its title update makes it, once the
-     * player has the update's package: Advanced Warfare, and Black Ops III,
-     * which is nothing else (TitleUpdate.required). The others play the
-     * disc's executables, which read the packs themselves.
+     * player has the update's package: Advanced Warfare, Call of Duty 4
+     * (its multiplayer, as title update 4 makes it; docs/title-updates.md),
+     * World at War (both its executables, as title update 7 makes them),
+     * and Black Ops III, which is nothing else (TitleUpdate.required). The
+     * others play the disc's executables, which read the packs themselves.
      */
-    val takesUpdate: Boolean = (Title.isAw && !Title.isGhosts) || Title.isBo3 || Title.isBo2
+    val takesUpdate: Boolean = (Title.isAw && !Title.isGhosts) || Title.isCod4 || Title.isWaw || Title.isBo3 || Title.isBo2
 
     /**
      * How many Compatibility Packs the updated game asks for: Advanced
@@ -44,9 +49,11 @@ object Dlc {
      * and does without). Each is a package with the marker
      * `dlccompat<n>.id` at its root, which is what the title tells it by
      * (docs/dlc.md); the name the console shows is another in another
-     * language.
+     * language. Call of Duty 4 has no such packs: its title update 4
+     * carries what it adds (patch_mp.ff), as World at War's title update 7
+     * does.
      */
-    private val COMPATIBILITY_PACKS = if (Title.isBo3) 2 else if (Title.isBo2) 0 else 6
+    private val COMPATIBILITY_PACKS = if (Title.isBo3) 2 else if (Title.isCod4 || Title.isWaw || Title.isBo2) 0 else 6
 
     /** A content package of this game: its name as the console shows it, and whether it is the title update. */
     class Header(val name: String, val update: Boolean)
@@ -59,10 +66,11 @@ object Dlc {
      * neither the setup nor the main screen asks for them (Setup.afterBuild).
      */
     // Black Ops' port plays the disc alone (docs/BO1-BRINGUP.md), and so does
-    // Ghosts' (docs/GHOSTS-BRINGUP.md), and World at War's until its map packs
-    // and title update are proven (docs/WAW-BRINGUP.md): its packs need the
-    // update, which it does not run.
-    val offered: Boolean = !Title.isBo1 && !Title.isWaw && !Title.isGhosts
+    // Ghosts' in the app: the runtime mounts its packs, but no pack was here
+    // to show that the disc's version plays one (docs/dlc.md). World at War's
+    // packs are for its title update 7, which the player adds with them; no
+    // pack was here to be tried, and the packs' screen says so.
+    val offered: Boolean = !Title.isBo1 && !Title.isGhosts
 
     /** The dlc folder: beside the game folder, wherever that is. */
     fun folder(context: Context): File {
@@ -335,7 +343,7 @@ object Dlc {
         // The packages the runtime passes over, whatever the game: the log says which and why.
         val passed = packages.mapNotNull { item -> unreadable(item.file)?.let { "${item.header.name.ifEmpty { item.file.name }} (${reason(it)})" } }
             .let { if (it.isEmpty()) "" else "; unusable: " + it.joinToString(", ") }
-        // Only Advanced Warfare's packs are for an updated game.
+        // The games whose packs are read by the disc's executables alone have no update to speak of.
         if (!takesUpdate) return count + passed + not
         val missing = missingCompatibilityPacks(packages)
         return "$count and " +
@@ -382,15 +390,20 @@ object Dlc {
         return Source(uri, name, size)
     }
 
+    /** A map pack [add] did not keep for its blocks' hashes alone, by the [name] it is shown under. */
+    class Damaged(val source: Source, val name: String)
+
     /**
      * What [add] did with the files it was given: [refused] has a sentence for
      * each package that was not kept, and [repaired] names those of [copied]
      * that took the place of a copy already there that was damaged (a block
-     * of it was not what its hash says, or it could not be read).
+     * of it was not what its hash says, or it could not be read). [damaged]
+     * are those of the refused that the game would open all the same: the
+     * player may have them added as they are ([add]'s keepDamaged).
      */
     class Added(
         val copied: List<String>, val already: Int, val notPackages: Int, val refused: List<String>,
-        val repaired: List<String> = emptyList(),
+        val repaired: List<String> = emptyList(), val damaged: List<Damaged> = emptyList(),
     )
 
     /**
@@ -407,8 +420,18 @@ object Dlc {
      * bytes there are; [cancelled] ends it between blocks. Throws an
      * [IOException] that says what went wrong. What was refused is in [LOG]
      * with the check and its values, and what came of the whole in one line.
+     *
+     * [keepDamaged] is the player's answer to [Added.damaged]: a map pack
+     * with a block that is not what its hash says is kept then. The runtime
+     * checks a header's hash and the file table and no block's
+     * (runtime/kernel/volume.cpp, OpenPackage), so it opens such a pack.
+     * Everything it would refuse is refused here still, and so are a title
+     * update (the game code is built from it) and a pack with a part that
+     * never arrived.
      */
-    fun add(context: Context, sources: List<Source>, progress: (Long, Long) -> Unit, cancelled: () -> Boolean): Added {
+    fun add(
+        context: Context, sources: List<Source>, progress: (Long, Long) -> Unit, cancelled: () -> Boolean, keepDamaged: Boolean = false,
+    ): Added {
         val folder = folder(context)
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("the dlc folder could not be made: $folder")
         val refused = ArrayList<String>()
@@ -446,6 +469,8 @@ object Dlc {
         }
         var done = 0L
         val copied = ArrayList<String>()
+        val offered = ArrayList<Damaged>()
+        val repaired = ArrayList<String>()
         val buffer = ByteArray(1 shl 20)
         for ((source, found) in wanted) {
             val target = File(folder, safeName(source.name))
@@ -468,14 +493,27 @@ object Dlc {
                         }
                     }
                 }
-                if (!blocks.whole) {
+                val name = found.name.ifEmpty { source.name }
+                var kept = blocks.whole
+                if (!kept) {
                     val problem = if (length < found.bytes) PackageCheck.Problem.INCOMPLETE else PackageCheck.Problem.DAMAGED_BLOCK
-                    refused.add(sentence(context, source.name, PackageCheck.Header(problem, found.name)))
-                    log(context, "add: refused ${logName(source.name, found.name)}, $length bytes copied: ${blocks.detail}")
-                    continue
+                    val opens = problem == PackageCheck.Problem.DAMAGED_BLOCK && !found.update && blocks.missing == 0 &&
+                        StfsPackage.unreadable(partial) == null
+                    kept = opens && keepDamaged
+                    if (kept) {
+                        log(context, "add: kept ${logName(source.name, found.name)} though it is damaged or modified, as the player chose, $length bytes copied: ${blocks.detail}")
+                    } else {
+                        refused.add(sentence(context, source.name, PackageCheck.Header(problem, found.name)))
+                        if (opens) offered.add(Damaged(source, name))
+                        log(context, "add: refused ${logName(source.name, found.name)}, $length bytes copied: ${blocks.detail}")
+                        continue
+                    }
                 }
-                if (!partial.renameTo(target)) throw IOException("${source.name} could not be kept")
-                copied.add(found.name.ifEmpty { source.name })
+                Files.move(partial.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                // Read whole just now: the DLC screen need not read it again to say what it is.
+                synchronized(integrityCache) { integrityCache[integrityKey(target)] = blocks.whole }
+                copied.add(name)
+                if (blocks.whole && name in damaged) repaired.add(name)
             } catch (error: Exception) {
                 if (!cancelled()) {
                     log(context, "add: the copy of ${logName(source.name, found.name)} stopped: ${PackageCheck.failure(error)} after $length of ${found.bytes} bytes")
@@ -488,7 +526,7 @@ object Dlc {
         val already = packages.size - wanted.size
         log(context, "add: ${sources.size} files chosen: ${copied.size} kept, $already already there, ${refused.size} refused, $notPackages no packages")
         TitleUpdate.refresh(context)
-        return Added(copied, already, notPackages, refused, copied.filter { it in damaged })
+        return Added(copied, already, notPackages, refused, repaired, offered)
     }
 
     /**
@@ -518,7 +556,7 @@ object Dlc {
         TitleUpdate.refresh(context)
     }
 
-    /** A Special Ops mission or Survival map in one of the player's packages: what `map` loads, and its name. */
+    /** A level in one of the player's packages which the disc's menus have no entry for: what `map` loads, and its name. */
     class Level(val level: String, val name: String)
 
     /** The names the game gave its packs' multiplayer maps, which their Survival maps are played on (runtime/mw3_dlc_maps.cpp). */
@@ -537,31 +575,51 @@ object Dlc {
         "so_support_dam_specops" to "Special Delivery",
     )
 
+    /** World at War's three Nazi Zombies levels that came in its map packs; the disc's own is Nacht der Untoten. */
+    private val zombiesNames = mapOf(
+        "nazi_zombie_asylum" to "Verrückt", "nazi_zombie_sumpf" to "Shi No Numa", "nazi_zombie_factory" to "Der Riese",
+    )
+
     /**
-     * Modern Warfare 3's Special Ops levels in the dlc folder's packages:
-     * each so_<level>.ff at a package's root, once (a Collection and a
+     * The levels in the dlc folder's packages that the disc's menus do not
+     * list: Modern Warfare 3's Special Ops, World at War's Nazi Zombies.
+     */
+    fun levels(context: Context): List<Level> = when {
+        Title.isMw3 -> specialOps(packageFiles(context))
+        Title.isWaw -> zombies(packageFiles(context))
+        else -> emptyList()
+    }
+
+    private fun packageFiles(context: Context): List<String> = installed(context).flatMap {
+        try {
+            rootFiles(it.file)
+        } catch (_: IOException) {
+            emptyList()
+        }
+    }
+
+    /**
+     * Each so_<level>.ff at a package's root, once (a Collection and a
      * single drop may both hold it). A Survival map is named after its
      * map; a level neither table knows, by its file.
      */
-    fun levels(context: Context): List<Level> {
-        if (!Title.isMw3) return emptyList()
-        val found = LinkedHashMap<String, Level>()
-        for (item in installed(context)) {
-            val files = try {
-                rootFiles(item.file)
-            } catch (_: IOException) {
-                emptyList()
-            }
-            for (file in files) {
-                val level = file.lowercase().removeSuffix(".ff")
-                if (!level.startsWith("so_") || level == file.lowercase()) continue
-                val map = level.removePrefix("so_survival_")
-                val name = if (map != level) "Survival: " + (mapNames[map] ?: map) else "Mission: " + (missionNames[level] ?: level)
-                found.getOrPut(level) { Level(level, name) }
-            }
-        }
-        return found.values.sortedBy { it.name }
+    internal fun specialOps(files: List<String>): List<Level> = zones(files).filter { it.startsWith("so_") }.map { level ->
+        val map = level.removePrefix("so_survival_")
+        Level(level, if (map != level) "Survival: " + (mapNames[map] ?: map) else "Mission: " + (missionNames[level] ?: level))
+    }.sortedBy { it.name }
+
+    /**
+     * The packs' Nazi Zombies levels, in the order they came out. Only the
+     * three by name: a level's zone has others beside it that begin as it
+     * does (nazi_zombie_prototype_load.ff on the disc) and are no level.
+     */
+    internal fun zombies(files: List<String>): List<Level> {
+        val zones = zones(files).toSet()
+        return zombiesNames.filterKeys { it in zones }.map { (level, name) -> Level(level, name) }
     }
+
+    private fun zones(files: List<String>): List<String> =
+        files.map { it.lowercase() }.filter { it.endsWith(".ff") }.map { it.removeSuffix(".ff") }.distinct()
 
     /**
      * The names of the files at a package's root. The file table is a chain
@@ -616,6 +674,13 @@ object Dlc {
  * multiplayer starts as while the update's package and every Compatibility
  * Pack are in the dlc folder and its game code is on the device; otherwise
  * the disc's.
+ *
+ * Call of Duty 4's multiplayer likewise (docs/title-updates.md): title
+ * update 4 makes another executable of it and leaves the campaign's as the
+ * disc has it, so there is one library of the update (cod4mptu4) and the
+ * campaign is the disc's with or without the package. The update is the
+ * player's choice and asks for no Compatibility Pack; it plays only with
+ * others who have it, and the disc's multiplayer is what starts without it.
  *
  * A game whose update makes both of its executables another has two
  * libraries ([LIBRARY_SP] and [LIBRARY]), both built from the disc and the
